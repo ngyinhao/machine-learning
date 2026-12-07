@@ -10,12 +10,14 @@
 - Run the local and hosted dashboard smoke checks before deploying dashboard changes or proposing them for `main`. See [the worktree and merge workflow](docs/README.md#worktrees-and-merges).
 - Whenever a task changes the hosted dashboard, build from the verified task worktree, deploy to the existing private ChatGPT Site, and verify the live deployment before handing off. Deploy verified local changes even when the GitHub branch is unpublished or unmerged. Follow [the hosted dashboard release steps](docs/README.md#release-the-hosted-dashboard).
 
-## Automated Merges
+## Task Commits and Merges
 
-- An assigned integration owner may merge a completed feature branch into `main` without requesting a separate merge confirmation only when every required task check has passed, the branch contains a commit with only the assigned task changes, and the report checkpoint has been completed.
-- Before an automated merge, confirm that no other merge or shared-checkout write is in progress, that the feature branch is up to date with `main`, and that the integration owner has reviewed the merge result for conflicts or unexpected changes.
-- Merge one completed feature branch at a time, run any required post-merge checks against `main`, and stop for user direction if a check fails, a conflict appears, or the change exceeds the assigned scope.
-- An automated merge does not authorize pushing `main`, deploying, or releasing. Obtain or use existing explicit authorization for each of those actions.
+- When an assigned task is complete and all required checks and report checkpoints have passed, automatically create a commit containing only the assigned task changes and push its feature branch. Do not request separate confirmation to commit or push.
+- Before committing, re-check the branch status and staged diff. Do not include unassigned, unexpected, or concurrent-chat changes; stop for user direction if the task cannot be committed independently.
+- At handoff, ask only whether to merge the verified feature branch into `main`.
+- When the user authorizes that merge, an assigned integration owner may merge one completed feature branch at a time, push the resulting `main` commit, and run required post-merge checks.
+- Before merging, confirm that no other merge or shared-checkout write is in progress, that the feature branch is up to date with `main`, and that the integration owner has reviewed the merge result for conflicts or unexpected changes. Stop for user direction if a check fails, a conflict appears, or the change exceeds the assigned scope.
+- Automatic commits, pushes, and authorized merges do not authorize deploying or releasing. Obtain or use existing explicit authorization for those actions.
 
 ## Report Checkpoint
 
@@ -26,8 +28,8 @@
 - Generate and verify the DOCX only when the user explicitly requests a Word export or the task includes publishing the report in Word. Follow [the export steps](docs/README.md#export-the-report).
 - Before publishing the research report, verify the results against the implementation and refresh affected tables and figures.
 
-## Branch Push Checkpoint
+## Branch Handoff Checkpoint
 
-- At the final handoff, check whether the task's feature branch has unpublished work, including uncommitted task changes or commits that have yet to be pushed. After an automated merge, check `main` as well.
-- When a merge is not authorized or its automated-merge gates are unmet, name the feature branch and ask whether to merge it. When the task changes still need a commit, ask whether to commit and merge them. Use any authorization the user has already given.
-- After a successful merge, ask whether to push `main` unless explicit push authorization already exists. Skip the push question if work or required checks are still pending, a required check failed, there is nothing new to publish, or the user asked to keep the work local.
+- At the final handoff, report the commit and push status of the task's feature branch. After a merge, report the status of `main` as well.
+- When the feature branch has been verified and pushed, name the branch and ask whether to merge it into `main`. Do not separately ask whether to commit or push.
+- Skip the merge question if required checks are still pending or failed, the task cannot be committed independently, there is nothing new to merge, or the user asked to keep the work local.
