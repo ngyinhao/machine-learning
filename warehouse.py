@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from functools import cache
 from random import Random
 
-from agents import ActorCritic, DQN, PPO, Reinforce, TabularTD, exploration_rate
+from agents import ActorCritic, DQN, PPO, Reinforce, TabularTD, collect_episode, exploration_rate
 
 
 LAYOUT = (
@@ -634,8 +634,12 @@ class TrainingRun:
         return state
 
     def _episode(self, environment, random_source, epsilon, learn, trace, episode):
+        return collect_episode(self._episode_steps(environment, random_source, epsilon, learn, trace, episode), trace)
+
+    def _episode_steps(self, environment, random_source, epsilon, learn, trace, episode):
         totals = dict.fromkeys(REWARD_TERMS, 0.0)
-        frames = [environment.frame()] if trace else None
+        if trace:
+            yield environment.frame()
         self.agent.start_episode(episode, learn)
         state = self._observation(environment)
         action = self.agent.select(state, epsilon, random_source, learn)
@@ -649,7 +653,7 @@ class TrainingRun:
             for name, value in rewards.items():
                 totals[name] += value
             if trace:
-                frames.append(environment.frame(event, rewards))
+                yield environment.frame(event, rewards)
 
             next_state = self._observation(environment) if environment.outcome == "running" else None
             next_action = None
@@ -695,7 +699,7 @@ class TrainingRun:
                 charge_ticks=environment.charge_ticks,
                 charge_added=environment.charge_added / ENERGY_SCALE,
             )
-        return summary, frames
+        return summary
 
     def advance(self, batch_size):
         batch = []
@@ -718,6 +722,12 @@ class TrainingRun:
         return {"episodes": batch, "frames": frames, "complete": len(self.history) == self.total}
 
     def replay(self, *, order=None, battery_case=None, trace=True, layout=ORIGINAL_LAYOUT, release_tick=None):
+        result, frames = collect_episode(self.evaluation_steps(
+            order=order, battery_case=battery_case, trace=trace, layout=layout, release_tick=release_tick,
+        ), trace)
+        return {"result": result, "frames": frames}
+
+    def evaluation_steps(self, *, order=None, battery_case=None, trace=True, layout=ORIGINAL_LAYOUT, release_tick=None):
         if layout != ORIGINAL_LAYOUT and not self.multiple_layouts:
             raise ValueError("This run uses the original floor plan.")
         random_source = Random(self.seed ^ 0x5EED)
@@ -734,11 +744,11 @@ class TrainingRun:
         if release_tick not in self.release_choices:
             raise ValueError("This replenishment release is unavailable in the selected environment.")
         environment = self._warehouse(order, battery_case, layout, release_tick)
-        result, frames = self._episode(environment, random_source, 0.0, False, trace, len(self.history))
+        result = yield from self._episode_steps(environment, random_source, 0.0, False, trace, len(self.history))
         result["episode"] = len(self.history)
         result["optimal_steps"] = len(fastest_route(self.round_trip, order, battery_case,
                                                    packing=self.packing, layout=layout, release_tick=release_tick))
-        return {"result": result, "frames": frames}
+        return result
 
     def evaluate(self, layout=ORIGINAL_LAYOUT):
         return [self.replay(order=order, battery_case=battery_case, trace=False, layout=layout,

@@ -1,15 +1,21 @@
+from base64 import b64decode, b64encode
+from collections import OrderedDict
 from dataclasses import asdict, replace
+from gzip import GzipFile, compress
+from io import BytesIO
+from itertools import product
+import json
 from uuid import uuid4
 
-from agents import FleetPPOSettings
+from agents import FleetPPOSettings, policy_snapshot, restore_policy
 from fleet import (
     FLEET_CASES, FLEET_CHARGERS, FLEET_Q_LEARNING_DEFAULTS, FLEET_STANDARD_CASES,
     FleetRun, fleet_reference,
 )
-from fulfillment import CASES as SHIFT_CASES, CELLS as SHIFT_CELLS, QUEUE_BAYS, FulfillmentRun, fulfillment_reference
+from fulfillment import CASES as SHIFT_CASES, CELLS as SHIFT_CELLS, QUEUE_BAYS, SHIFT_TICKS, FulfillmentRun, fulfillment_reference
 from warehouse import (
     AGENTS, BATTERY_CAPACITY, BATTERY_STARTS, CHARGER, DOCK, ENERGY_SCALE, EXPLORATION_DEFAULTS,
-    FLOOR_PLANS, HELD_OUT_LAYOUT, LAYOUT, PACKING_STATION, PICK_BAYS, REPLENISHMENT_ROUTE,
+    FLOOR_PLANS, HELD_OUT_LAYOUT, HORIZON, LAYOUT, PACKING_STATION, PICK_BAYS, REPLENISHMENT_ROUTE,
     REPLENISHMENT_STEP, START, TABULAR_DEFAULTS, TrainingRun, demo_route, shared_aisle_previews,
 )
 
@@ -168,13 +174,134 @@ def training_config(payload):
     return config
 
 
+def evaluation_agents(run):
+    if not isinstance(run, FleetRun):
+        return (run.agent,)
+    return (run.policy,) if run.policy is not None else run.agents
+
+
+def factory_evaluation(archive, case_index, sample):
+    if not isinstance(archive, dict):
+        raise ValueError("Open a saved training run first.")
+    snapshot = archive.get("policy")
+    if not isinstance(snapshot, dict) or snapshot.get("version") != 1:
+        raise ValueError("This run has a recorded replay. Save a new run to evaluate its policy live.")
+    config = archive.get("config")
+    replay = archive.get("replay")
+    factory = archive.get("factory")
+    history = archive.get("history")
+    if not all(isinstance(value, dict) for value in (config, replay, factory)) or not isinstance(history, list):
+        raise ValueError("The saved run is missing its evaluation settings.")
+    recorded = replay.get("result")
+    floor = factory.get("floor")
+    if not isinstance(recorded, dict) or not isinstance(floor, dict):
+        raise ValueError("The saved run is missing its evaluation scenario.")
+    config = training_config(config)
+    config["warm_start"] = False
+    run = run_type_for(config["environment"])(**config)
+    run.history = history
+    agents = evaluation_agents(run)
+    maximum_size = 96 * 1024 * 1024
+    try:
+        encoded = snapshot.get("weights_gzip")
+        if not isinstance(encoded, str):
+            raise ValueError("Missing weights.")
+        with GzipFile(fileobj=BytesIO(b64decode(encoded, validate=True))) as stream:
+            serialized = stream.read(maximum_size + 1)
+        if len(serialized) > maximum_size:
+            raise ValueError("Weights exceed the size limit.")
+        weights = json.loads(serialized)
+    except (EOFError, OSError, ValueError) as error:
+        raise ValueError("The saved policy weights could not be read.") from error
+    if not isinstance(weights, list) or len(weights) != len(agents):
+        raise ValueError("This run has an incompatible saved policy.")
+    for agent, values in zip(agents, weights):
+        restore_policy(agent, values)
+
+    samples = 1
+    if isinstance(run, FleetRun):
+        cases = run.cases
+        default_case = replay.get("fleet_case", 0)
+        if type(default_case) is not int or not 0 <= default_case < len(cases):
+            default_case = 0
+        if isinstance(run, FulfillmentRun):
+            names = [f"{workload.title()} arrivals · {item.lower()} first" for workload, item in cases]
+        else:
+            names = [f"AMR 1 {item.lower()} · {charge} / {other} charge" for item, charge, other in cases]
+        if replay.get("policy_mode") == "sampled":
+            samples = 4
+    else:
+        layouts = FLOOR_PLANS if run.multiple_layouts else ("original",)
+        cases = list(product(layouts, run.order_choices, run.battery_choices, run.release_choices))
+        recorded_case = (recorded.get("layout", "original"), recorded.get("order"),
+                         recorded.get("battery_case"), recorded.get("release_tick"))
+        default_case = cases.index(recorded_case) if recorded_case in cases else 0
+        names = []
+        for layout, order, battery, release in cases:
+            description = [FLOOR_PLANS[layout].name] if run.multiple_layouts else []
+            if order:
+                description.append(f"{order.title()} order")
+            if battery:
+                description.append(f"{battery} charge")
+            if release is not None:
+                description.append(f"replenishment at tick {release}")
+            names.append(" · ".join(description) or "Navigation")
+
+    case_index = default_case if case_index is None else case_index
+    if type(case_index) is not int or not 0 <= case_index < len(cases):
+        raise ValueError("Choose an available evaluation scenario.")
+    if type(sample) is not int or not 0 <= sample < samples:
+        raise ValueError("Choose an available evaluation sample.")
+    case = cases[case_index]
+    if isinstance(run, FleetRun):
+        steps = run.evaluation_steps(case, sample=sample if samples > 1 else None)
+    else:
+        layout, order, battery, release = case
+        steps = run.evaluation_steps(order=order, battery_case=battery, layout=layout, release_tick=release)
+        if run.multiple_layouts:
+            plan = FLOOR_PLANS[layout]
+            floor = {"cells": plan.cells, "charger": plan.start, "dock": plan.dock,
+                     "packing_station": plan.packing_station, "pick_bays": plan.pick_bays}
+    return steps, {
+        "floor": floor, "scenarios": names, "scenario": case_index, "samples": samples, "sample": sample,
+        "horizon": SHIFT_TICKS if isinstance(run, FulfillmentRun) else HORIZON,
+    }
+
+
 class DashboardSession:
     def __init__(self):
         self.run = None
         self.run_id = None
         self.last_batch = None
+        self.factory_sessions = OrderedDict()
 
     def dispatch(self, action, payload):
+        if action == "factory-start":
+            steps, result = factory_evaluation(payload.get("archive"), payload.get("scenario"), payload.get("sample", 0))
+            evaluation_id = uuid4().hex
+            frame = next(steps)
+            self.factory_sessions[evaluation_id] = (steps, frame, None)
+            if len(self.factory_sessions) > 16:
+                self.factory_sessions.popitem(last=False)
+            return {**result, "evaluation_id": evaluation_id, "frame": frame}
+        if action == "factory-step":
+            evaluation_id = payload.get("evaluation_id")
+            if not isinstance(evaluation_id, str) or evaluation_id not in self.factory_sessions:
+                raise ValueError("This evaluation has expired. Restart it to continue.")
+            steps, frame, result = self.factory_sessions[evaluation_id]
+            cursor = payload.get("cursor")
+            if type(cursor) is not int or cursor not in (frame["tick"], frame["tick"] - 1):
+                raise ValueError("The evaluation is out of sync. Restart it to continue.")
+            if result is None and cursor == frame["tick"]:
+                frame = next(steps)
+                if frame["outcome"] != "running":
+                    try:
+                        next(steps)
+                    except StopIteration as completed:
+                        result = completed.value
+                self.factory_sessions[evaluation_id] = (steps if result is None else None, frame, result)
+            self.factory_sessions.move_to_end(evaluation_id)
+            return {"frame": frame, "result": result}
         if action == "start":
             config = training_config(payload)
             run_type = run_type_for(config["environment"])
@@ -194,6 +321,12 @@ class DashboardSession:
             return {"run_id": self.run_id, "config": config}
         if self.run is None or payload.get("run_id") != self.run_id:
             raise LookupError("Unknown run")
+        if action == "checkpoint":
+            if len(self.run.history) != self.run.total:
+                raise ValueError("Finish training before saving a runnable policy.")
+            weights = [policy_snapshot(agent) for agent in evaluation_agents(self.run)]
+            serialized = json.dumps(weights, separators=(",", ":"), allow_nan=False).encode("utf-8")
+            return {"version": 1, "weights_gzip": b64encode(compress(serialized, compresslevel=3)).decode("ascii")}
         if action == "advance":
             cursor = payload.get("cursor")
             if self.last_batch is not None and cursor == self.last_batch[0]:

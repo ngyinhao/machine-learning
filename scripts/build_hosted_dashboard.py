@@ -43,7 +43,13 @@ def main():
         dirs_exist_ok=True,
         ignore=lambda _directory, names: ["vendor"] if "vendor" in names else [],
     )
-    copyfile(PROJECT_ROOT / "web" / "factory" / "index.html", output / "index.html")
+    floor = (PROJECT_ROOT / "web" / "factory" / "floor.html").read_text(encoding="utf-8")
+    floor = floor.replace(
+        '  <script type="module" src="/factory/factory.js"></script>',
+        '  <script src="/browser-api.js" defer></script>\n  <script type="module" src="/factory/factory.js"></script>',
+    )
+    (output / "factory" / "floor.html").write_text(floor, encoding="utf-8")
+    (output / "index.html").write_text(floor, encoding="utf-8")
 
     worker_output = SITE_ROOT / "worker-dist"
     (worker_output / "server").mkdir(parents=True, exist_ok=True)

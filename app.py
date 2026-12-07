@@ -16,7 +16,7 @@ from scripts.build_hosted_dashboard import simulator_provenance
 
 WEB = Path(__file__).resolve().parent / "web"
 ASSETS = {
-    "/": ("factory/index.html", "text/html; charset=utf-8"),
+    "/": ("factory/floor.html", "text/html; charset=utf-8"),
     "/train/": ("index.html", "text/html; charset=utf-8"),
     "/train": ("index.html", "text/html; charset=utf-8"),
     "/index.html": ("index.html", "text/html; charset=utf-8"),
@@ -160,7 +160,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         route = urlsplit(self.path).path
-        if route not in ("/api/start", "/api/advance", "/api/replay", "/api/evaluate", "/api/runs"):
+        if route not in ("/api/start", "/api/advance", "/api/replay", "/api/evaluate", "/api/runs",
+                         "/api/checkpoint", "/api/factory-start", "/api/factory-step"):
             self._json({"error": "Action not found."}, HTTPStatus.NOT_FOUND)
             return
         if self.headers.get_content_type() != "application/json":
@@ -175,6 +176,11 @@ class DashboardHandler(BaseHTTPRequestHandler):
             if not isinstance(payload, dict):
                 raise ValueError("Send a JSON object.")
             with self.server.lock:
+                if route == "/api/factory-start":
+                    identifier = payload.get("run_id")
+                    if not isinstance(identifier, str):
+                        raise ValueError("Open a saved training run first.")
+                    payload["archive"] = self.server.run_library.get(identifier)["archive"]
                 response = self.server.run_library.save(payload) if route == "/api/runs" else (
                     self.server.session.dispatch(route.removeprefix("/api/"), payload)
                 )

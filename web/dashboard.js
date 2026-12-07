@@ -205,7 +205,7 @@ function archiveFloor(replay) {
   };
 }
 
-function runArchive(name, replay, provenance) {
+function runArchive(name, replay, provenance, policy, replayConfig) {
   const successes = history.filter(completed).length;
   const totalReturn = history.reduce((sum, episode) => sum + episode.reward, 0);
   return {
@@ -224,13 +224,15 @@ function runArchive(name, replay, provenance) {
       last_episode: history.at(-1),
     },
     history,
+    policy,
     replay: {
       result: replay.result,
       evaluation: replay.evaluation,
       reference: replay.reference,
       frames: replay.frames,
       seen_in_training: replay.seen_in_training,
-      policy_mode: hasFleet(runConfig.environment) ? byId("fleet-policy-mode").value : "greedy",
+      policy_mode: replayConfig.policy_mode ?? "greedy",
+      fleet_case: replayConfig.fleet_case,
     },
     factory: {
       floor: archiveFloor(replay),
@@ -261,13 +263,15 @@ async function saveCompletedRun() {
   }
   pending = true;
   refreshControls();
-  setRunSaveStatus("Capturing the replay and saving the result…");
+  setRunSaveStatus("Saving the trained policy and its results…");
   try {
-    const [replay, provenance] = await Promise.all([
-      request("replay", configuredReplayPayload()),
+    const replayConfig = configuredReplayPayload();
+    const [replay, provenance, policy] = await Promise.all([
+      request("replay", replayConfig),
       runLibraryRequest("/provenance.json"),
+      request("checkpoint", { run_id: runId }),
     ]);
-    const saved = await runLibraryRequest("/api/runs", { archive: runArchive(name, replay, provenance) });
+    const saved = await runLibraryRequest("/api/runs", { archive: runArchive(name, replay, provenance, policy, replayConfig) });
     setRunSaveStatus(`Saved “${saved.name}”.`, saved.id);
   } catch (error) {
     setRunSaveStatus(`Could not save this run. ${error.message}`);
