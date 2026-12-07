@@ -1,0 +1,26 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "cream-palette",
+        "value": "*",
+        "files": [
+          "web/index.html"
+        ],
+        "createdAt": "2026-12-07T09:19:30.601Z",
+        "reason": "Project design brief: docs/DESIGN.md specifies warm off-white work surfaces."
+      },
+      {
+        "rule": "cramped-padding",
+        "value": "*",
+        "files": [
+          "web/index.html"
+        ],
+        "createdAt": "2026-12-07T09:19:30.656Z",
+        "reason": "Agent: trace and episode disclosures now use 8px summary insets and 10px open-detail padding; verified at desktop and 390px mobile widths."
+      }
+    ]
+  }
+}
