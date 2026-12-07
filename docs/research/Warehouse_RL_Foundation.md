@@ -1,5 +1,7 @@
 # Warehouse RL Lab Foundation
 
+> **Status: design baseline.** This document defines intended research terms and phases. It is not evidence that the current dashboard or simulator behaves as described. Review it against the frozen source and record the approved configuration in a new study's evidence folder before a rerun.
+
 ## Central research question
 
 How can machine learning help autonomous mobile robots fulfill orders reliably and efficiently as warehouse workflows become more complex?

@@ -1,0 +1,94 @@
+{
+  "study_id": "YYYY-MM-DD-short-study-name",
+  "status": "planned",
+  "created_at_sgt": "YYYY-MM-DDTHH:MM:SS+08:00",
+  "evidence_cutoff_sgt": "YYYY-MM-DDTHH:MM:SS+08:00",
+  "research_scope": {
+    "research_question": "Replace with the approved study question.",
+    "environments": [
+      "V0"
+    ],
+    "learners": [
+      "q_learning"
+    ],
+    "comparison_rule": "Describe the matched baseline or reference."
+  },
+  "source": {
+    "repository_commit": "40-character Git commit hash",
+    "repository_branch": "branch name",
+    "working_tree_clean_before_runs": true,
+    "build_command": "python scripts/build_hosted_dashboard.py",
+    "build_artifact": "sites/warehouse-rl-lab/dist",
+    "build_artifact_sha256": "SHA-256 of the tested build or packaged runtime"
+  },
+  "configuration": {
+    "configuration_files": [
+      "config/README.md"
+    ],
+    "reward_weights": {
+      "delivery_reward": null,
+      "time_cost": null,
+      "energy_cost": null,
+      "blocked_cost": null,
+      "failure_cost": null
+    },
+    "hyperparameters_file": "config/hyperparameters.json",
+    "seeds": [
+      42
+    ],
+    "browser_local_storage_used_as_source": false
+  },
+  "verification": {
+    "local_smoke_check": {
+      "command": "python scripts/check_dashboard.py",
+      "completed_at_sgt": null,
+      "result": "not-run"
+    },
+    "hosted_smoke_check": {
+      "required": false,
+      "command": "python scripts/check_dashboard.py --hosted",
+      "completed_at_sgt": null,
+      "result": "not-run"
+    },
+    "deployment": {
+      "required": false,
+      "site_source_commit": null,
+      "site_release_or_version": null,
+      "url": null,
+      "verified_at_sgt": null
+    }
+  },
+  "runs": {
+    "run_commands": [
+      "Record the exact command used for each run."
+    ],
+    "raw_outputs": [
+      "raw/"
+    ],
+    "frozen_evaluation_outputs": [
+      "raw/"
+    ],
+    "workflow_check_outputs": [
+      "raw/"
+    ]
+  },
+  "derived_artifacts": {
+    "generation_script": "derived/generate_results.py",
+    "tables": [
+      "derived/"
+    ],
+    "figures": [
+      "derived/"
+    ]
+  },
+  "report": {
+    "target_markdown": "docs/report/Warehouse_RL_Lab_Report.md",
+    "claims_supported_by_this_study": [],
+    "historical_comparisons_used": []
+  },
+  "sign_off": {
+    "evidence_reviewed_by": null,
+    "reviewed_at_sgt": null,
+    "publication_ready": false
+  }
+}
