@@ -10,6 +10,15 @@
 - Run the local and hosted dashboard smoke checks before deploying dashboard changes or proposing them for `main`. See [the worktree and merge workflow](docs/README.md#worktrees-and-merges).
 - Whenever a task changes the hosted dashboard, build from the verified task worktree, deploy to the existing private ChatGPT Site, and verify the live deployment before handing off. Deploy verified local changes even when the GitHub branch is unpublished or unmerged. Follow [the hosted dashboard release steps](docs/README.md#release-the-hosted-dashboard).
 
+## Task Commits and Merges
+
+- When an assigned task is complete and all required checks and report checkpoints have passed, automatically create a commit containing only the assigned task changes and push its feature branch. Do not request separate confirmation to commit or push.
+- Before committing, re-check the branch status and staged diff. Do not include unassigned, unexpected, or concurrent-chat changes; stop for user direction if the task cannot be committed independently.
+- At handoff, ask only whether to merge the verified feature branch into `main` through a pull request.
+- When the user authorizes that merge, an assigned integration owner may create or update the pull request, wait for its required checks, and merge it through the protected-branch workflow. Do not directly push to `main`.
+- Before creating or merging the pull request, confirm that no other merge or shared-checkout write is in progress, that the feature branch is up to date with `main`, and that the integration owner has reviewed the proposed merge for conflicts or unexpected changes. Stop for user direction if a required check fails, a conflict appears, a review requirement is unmet, or the change exceeds the assigned scope.
+- Automatic commits, pushes, and authorized merges do not authorize deploying or releasing. Obtain or use existing explicit authorization for those actions.
+
 ## Report Checkpoint
 
 - At the start of every development task, identify which report sections or results the work could affect. Before closing the task, decide whether to update the Markdown draft or record experiment notes. Briefly state the decision in the handoff.
@@ -19,8 +28,8 @@
 - Generate and verify the DOCX only when the user explicitly requests a Word export or the task includes publishing the report in Word. Follow [the export steps](docs/README.md#export-the-report).
 - Before publishing the research report, verify the results against the implementation and refresh affected tables and figures.
 
-## Branch Push Checkpoint
+## Branch Handoff Checkpoint
 
-- At the final handoff, check whether the task's feature branch has unpublished work, including uncommitted task changes or commits that have yet to be pushed.
-- When the task is complete and required checks have passed, name the branch and ask whether to push it. If the task changes still need a commit, ask whether to commit and push them. Use any authorization the user has already given.
-- Skip the push question if work or required checks are still pending, a required check failed, there is nothing new to publish, or the user asked to keep the work local.
+- At the final handoff, report the commit and push status of the task's feature branch. After a merge, report the status of `main` as well.
+- When the feature branch has been verified and pushed, name the branch and ask whether to merge it into `main` through a pull request. Do not separately ask whether to commit or push.
+- Skip the merge question if required checks are still pending or failed, the task cannot be committed independently, there is nothing new to merge, or the user asked to keep the work local.
