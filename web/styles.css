@@ -256,7 +256,7 @@ input:is([type="number"], [type="text"]), select { width: 100%; min-width: 0; mi
 #progress::-webkit-progress-value { border-radius: 3px; background: var(--orange); }
 #progress::-moz-progress-bar { border-radius: 3px; background: var(--orange); }
 .monitor-heading { align-items: start; flex: none; }
-#monitor-view { flex: 0 0 9rem; }
+#monitor-view { flex: 0 0 10rem; white-space: nowrap; }
 .monitor-table, .monitor-cards { overflow: auto; min-height: 0; }
 .analysis-pane :is(.monitor-table, .monitor-cards) { max-height: 43dvh; }
 .monitor-table { scroll-padding-block-start: 2.3rem; }

@@ -786,7 +786,8 @@ def check_browser(url, channel):
                 table_position = view_toggle.bounding_box()
                 view_toggle.click()
                 expect(view_toggle).to_have_text("Episode table")
-                assert view_toggle.bounding_box() == table_position
+                map_position = view_toggle.bounding_box()
+                assert map_position == table_position, (table_position, map_position)
                 view_toggle.click()
                 expect(view_toggle).to_have_text("Route maps")
                 selected.click()
