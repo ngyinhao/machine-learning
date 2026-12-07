@@ -1,5 +1,7 @@
 # Warehouse algorithm comparison
 
+> **Status: archived tuning and comparison record.** The configurations and results below describe the dated releases named in the entries. Use them to design controls and candidate runs, not as evidence of current learner performance.
+
 ## November 26, 2026 matched tabular and guide checks
 
 The report compares learning methods within each warehouse phase. The V1–V3 runs test whether the SARSA update changes performance when the observation, action mask, reward and training budget match the recorded Q-learning experiments. The V4–V5 checks run the simulator's distance guide as a deterministic policy to measure how far the geometry and traffic rules can take it on their own.

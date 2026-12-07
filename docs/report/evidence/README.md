@@ -1,6 +1,21 @@
 # Warehouse RL Lab Report Evidence
 
-These files were collected for the [Warehouse RL Lab research report](../Warehouse_RL_Lab_Report.md). The dated folders contain website training exports, browser replay notes, and controlled follow-up experiments run against the packaged simulator.
+## Evidence status
+
+The dated folders below are **archived pilot-study evidence** for the [4 December 2026 report](../Warehouse_RL_Lab_Report.md). They are immutable evidence for the simulator releases recorded in each folder. They must not be used as the result source for a later dashboard release or a future rerun unless the new report explicitly identifies them as historical comparison data.
+
+Create each new study in its own dated folder, for example `YYYY-MM-DD-study-name/`, with:
+
+- `manifest.json` copied from [the study manifest template](STUDY_MANIFEST_TEMPLATE.json), completed before the run.
+- `protocol.md` copied from [the study protocol template](STUDY_PROTOCOL_TEMPLATE.md), including frozen settings and evaluation cases.
+- `config/` for versioned run configurations; `raw/` for unedited exports; and `derived/` for reproducible figures and tables.
+- `verification.md` recording the local and hosted dashboard checks, as applicable.
+
+Use [the report evidence checklist](REPORT_EVIDENCE_CHECKLIST.md) before a report claims that it describes current behavior.
+
+## Archived study evidence
+
+These files were collected for the archived December 2026 report. The dated folders contain website training exports, browser replay notes, and controlled follow-up experiments run against the packaged simulator.
 
 ## 1 December 2026
 
