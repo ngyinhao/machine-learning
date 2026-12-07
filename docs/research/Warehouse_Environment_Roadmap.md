@@ -6,11 +6,11 @@ The first question is whether a policy can complete a warehouse order when the r
 
 ## Environment progression
 
-Each version builds on the previous one. Keep earlier versions selectable so a change can be tested on the same map and order set. Treat the floor plan, enabled workflow and training method as separate choices.
+The testing roadmap runs from V0 through V7. Keep earlier versions selectable so a change can be tested on the same map and order set. Treat the floor plan, enabled workflow and training method as separate choices.
 
 | Version | Features introduced | What to verify before advancing |
 | --- | --- | --- |
-| V0 · Navigation control | Use the current 10 × 10 grid. One robot starts with a parcel and delivers at the dock. Keep the existing static and forklift patrol scenarios as controls. | Reproduce the existing route and reward comparisons on the original scenarios. |
+| V0 · Navigation control | Use the original 10 × 10 grid. One robot delivers a parcel and returns home on the static floor. | Compare the round trip with the fixed-floor route reference. Historical one-way and patrol runs use earlier simulator revisions. |
 | V1 · Pick from stocked racks | Add two rack-side pick bays with item stock and an assigned order. The robot starts empty and must collect the correct item before delivering it. | An empty or incorrect tote earns no delivery credit. Only the correct pick removes one stock unit, and only the first valid delivery completes the order. |
 | V2 · Charging bay | Put a charging dock at the start. Add battery charge that drops during travel and recovers while waiting at the dock. | Include a full-charge case and a low-charge case where waiting to charge makes the route possible. Check the feasibility of each reset and log charging time and depletion. |
 | V3 · Pack and stage | Add a staffed packing station. After the item is packed into a shipping carton, the robot moves the carton to outbound staging at the former delivery dock. | Staging completes the order only after packing. Check the sequence and log time spent travelling and packing. |
@@ -18,7 +18,6 @@ Each version builds on the previous one. Keep earlier versions selectable so a c
 | V5 · Shared aisles | Add a second, scripted AMR with its own job and parking cell. Introduce simultaneous movement and a fixed rule for resolving conflicts. | Test same-cell requests, swaps and blocked following moves. Log denied moves and stalls, even when the controller prevents contact. |
 | V6 · Two learning robots | Replace the scripted robot with a second learning agent. Both robots get one assigned order and keep the V5 map and movement rules. | Compare learning approaches on the same paired jobs. Count each order once and track whether one robot consistently waits longer. |
 | V7 · Continuous fulfillment | Release new orders during an episode. Give the packing station one service slot and a marked waiting area. | Check that jobs and stock are reserved once, orders can queue safely, and released but unfinished orders appear in the backlog. |
-| V8 · Site-based simulation | Use a measured or approved floor plan when available. Calibrate travel, pickup, packing and charging times from measured traces. | Replay a separate set of site observations and compare route times, station waits and throughput before making claims about the facility. |
 
 A charging bay represents a real docking location. The start-at-charger scenario exercises the decision to top up before departure. ABB describes automated charging in its AMR charging systems. The proposed packing and staging sequence follows an outbound option documented in Dynamics 365. The prototype uses a fixed one-tick packing service at V3 and synthetic battery rates at V2. [ABB mobile-robot charging systems](https://www.abb.com/global/en/areas/robotics/products/mobile-robots/technology) · [Microsoft outbound container packing](https://learn.microsoft.com/en-us/dynamics365/supply-chain/warehousing/packing-containers).
 
@@ -52,12 +51,14 @@ The published RWARE benchmark found a larger advantage for MAPPO over IPPO on it
 
 Track valid order completion, elapsed ticks and energy per completed order alongside failure counts. For recurring orders, add completed orders per 1,000 simulator ticks, backlog at the horizon, 95th-percentile completion time among delivered orders, time waiting for stations and denied moves per robot. Keep training seeds separate from evaluation seeds. Compare algorithms on the same environment version, state inputs available to their acting policies and reward. Compare reward variants using the same operational metrics.
 
-## Implementation and site data
+## Implementation
 
-[`warehouse.py`](../../warehouse.py) currently defines one layout, home, dock and patrol as module constants. The planner and DQN use those definitions, and [`dashboard_api.py`](../../dashboard_api.py) serves a single map with one robot in each replay frame. V1 can introduce a scenario configuration with walkable cells, station locations, inventory and reset rules. Have training, route references and playback read the selected scenario. Use semantic map inputs such as passable cells and station masks for a policy that will see multiple layouts. At V5, move to per-robot observations and a joint tick that resolves conflicts before committing any moves.
+[`warehouse.py`](../../warehouse.py) defines the selectable floors and the single-robot workflow. Training, route references and playback use the selected scenario. Later phases expose battery charge, packing and staging progress, and shared-aisle traffic. [`fleet.py`](../../fleet.py) resolves simultaneous movement before applying it. [`fulfillment.py`](../../fulfillment.py) tracks orders, stock reservations and packing queues during a shift. [`dashboard_api.py`](../../dashboard_api.py) supplies previews and replay frames for the selected environment.
 
-Expose battery charge and the charging bay at V2, and whether the order is packed and where to stage it at V3. For shared aisles, let each policy observe nearby robot occupancy. When orders queue at V7, expose whether the packing slot is busy and where to wait. Record order IDs, stock reservations and time remaining in service in simulator state so events and replays can be audited.
+The Moving AI warehouse grids supply public aisle geometry for comparison. RWARE can exercise coordination separately in a workflow where robots carry shelves to a workstation and return them. [Moving AI warehouse benchmark maps](https://www.movingai.com/benchmarks/mapf.html) · [RWARE simulator](https://github.com/semitable/robotic-warehouse).
 
-For an actual facility, request an anonymized plan with scale, aisle widths and directions, rack-access sides, station locations and permitted robot and pedestrian routes. Record order releases and samples of travel and service times separately from the floor plan. Until those are available, use a warehouse-inspired layout. The Moving AI warehouse grids supply public aisle geometry for comparison. RWARE can exercise coordination separately in a workflow where robots carry shelves to a workstation and return them. [Moving AI warehouse benchmark maps](https://www.movingai.com/benchmarks/mapf.html) · [RWARE simulator](https://github.com/semitable/robotic-warehouse).
+Update the report sections on environment, methodology, learner selection, evaluation and future work when a version produces matched results. The [research report](../report/Warehouse_RL_Lab_Report.md) records the current experiments.
 
-The report sections on environment, methodology, learner selection, evaluation and future work should be revisited when a version is runnable and produces matched results. The existing report and Word export describe the current experiments.
+## Future possibility
+
+A site-based simulation could extend V7 if an approved, anonymized floor plan and measured operations data become available. The plan would capture scale, aisle geometry, station locations and permitted routes. Use observed order releases and travel, pickup, packing and charging times to calibrate the simulator. Use separate site observations to check route times, station waits and throughput.

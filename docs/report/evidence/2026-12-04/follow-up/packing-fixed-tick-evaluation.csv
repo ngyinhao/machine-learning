@@ -1,0 +1,13 @@
+phase,condition,seed,evaluation_floor,outcome,reward,steps,delivery_tick,energy,blocked,waits,order,pickup_tick,pack_tick,battery_case,initial_charge,end_charge,charge_ticks,charge_added,episode,optimal_steps,reward_delivery,reward_time,reward_energy,reward_blocked,reward_failure
+V3,fixed_ticks,17,original,delivered,95.41,19,19,15.8,0,4,CARTON,7,18,low,14.0,0.6,2,2.0,1218,19,100.0,-3.8,-0.79,0.0,0.0
+V3,fixed_ticks,17,original,delivered,95.83,17,17,15.4,0,2,CARTON,5,16,full,16.0,0.6,0,0.0,1218,17,100.0,-3.4,-0.77,0.0,0.0
+V3,fixed_ticks,17,original,depleted,-105.9,26,,14.0,0,14,REFILL,22,,low,14.0,0.0,0,0.0,1218,19,0.0,-5.2,-0.7,0.0,-100.0
+V3,fixed_ticks,17,original,delivered,95.83,17,17,15.4,0,2,REFILL,10,16,full,16.0,0.6,0,0.0,1218,17,100.0,-3.4,-0.77,0.0,0.0
+V3,fixed_ticks,42,original,delivered,95.41,19,19,15.8,0,4,CARTON,7,18,low,14.0,0.6,2,2.0,1215,19,100.0,-3.8,-0.79,0.0,0.0
+V3,fixed_ticks,42,original,delivered,95.83,17,17,15.4,0,2,CARTON,5,16,full,16.0,0.6,0,0.0,1215,17,100.0,-3.4,-0.77,0.0,0.0
+V3,fixed_ticks,42,original,delivered,95.41,19,19,15.8,0,4,REFILL,12,18,low,14.0,0.6,2,2.0,1215,19,100.0,-3.8,-0.79,0.0,0.0
+V3,fixed_ticks,42,original,delivered,95.83,17,17,15.4,0,2,REFILL,10,16,full,16.0,0.6,0,0.0,1215,17,100.0,-3.4,-0.77,0.0,0.0
+V3,fixed_ticks,73,original,depleted,-104.3,18,,14.0,0,4,CARTON,5,,low,14.0,0.0,0,0.0,1215,19,0.0,-3.6,-0.7,0.0,-100.0
+V3,fixed_ticks,73,original,delivered,95.83,17,17,15.4,0,2,CARTON,5,16,full,16.0,0.6,0,0.0,1215,17,100.0,-3.4,-0.77,0.0,0.0
+V3,fixed_ticks,73,original,delivered,95.41,19,19,15.8,0,4,REFILL,12,18,low,14.0,0.6,2,2.0,1215,19,100.0,-3.8,-0.79,0.0,0.0
+V3,fixed_ticks,73,original,delivered,95.83,17,17,15.4,0,2,REFILL,10,16,full,16.0,0.6,0,0.0,1215,17,100.0,-3.4,-0.77,0.0,0.0

@@ -22,12 +22,10 @@
     <symbol id="icon-check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></symbol>
     <symbol id="icon-sum" viewBox="0 0 24 24"><path d="M18 4H6l7 8-7 8h12"/></symbol>
     <symbol id="icon-nodes" viewBox="0 0 24 24"><path d="m8 7 8 4m-8 6 8-4"/><circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="12" r="2.5"/></symbol>
-    <symbol id="icon-forklift" viewBox="0 0 24 24"><path d="M4 6h11v12H4zm4 4h3v4H8zM15 4v16m0-4h6m-6-8h6"/></symbol>
     <symbol id="icon-flag" viewBox="0 0 24 24"><path d="M5 21V4h14l-3 4 3 4H5"/></symbol>
     <symbol id="icon-reference" viewBox="0 0 24 24"><path d="M13 15V4h8l-2 3 2 3h-8"/><path d="M3 20h2m3-3v-2m3-3h2"/></symbol>
     <symbol id="icon-hash" viewBox="0 0 24 24"><path d="M10 4 7 20m10-16-3 16M4 9h17M3 15h17"/></symbol>
     <symbol id="icon-scale" viewBox="0 0 24 24"><path d="M12 4v16M6 20h12M4 7h16M6 7l-3 7h6zm12 0-3 7h6z"/></symbol>
-    <symbol id="icon-exposure" viewBox="0 0 24 24"><rect x="2" y="8" width="5" height="8" rx="1"/><rect x="17" y="8" width="5" height="8" rx="1"/><path d="M10 12h.1m3.8 0h.1" stroke-width="2.3"/></symbol>
     <symbol id="icon-sliders" viewBox="0 0 24 24"><path d="M5 4v4m0 5v7M12 4v9m0 5v2m7-16v2m0 5v9M2 8h6m1 5h6m1-7h6"/></symbol>
     <symbol id="icon-reset" viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 1 2 5M4 6v6h6"/></symbol>
     <symbol id="icon-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
@@ -45,31 +43,29 @@
     <symbol id="icon-down" viewBox="0 0 24 24"><path d="M12 4v16m-6-6 6 6 6-6"/></symbol>
     <symbol id="icon-left" viewBox="0 0 24 24"><path d="M20 12H4m6-6-6 6 6 6"/></symbol>
   </svg>
-  <header class="masthead">
+  <header class="masthead" id="episode-grid">
     <div class="shell topbar">
-      <div class="brand"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span> Warehouse RL Lab</div>
-      <span class="local"><span></span> Local simulation</span>
-    </div>
-  </header>
-  <main class="shell workspace">
-    <div class="intro">
-      <div>
-        <p class="section-label">Reinforcement learning / Navigation</p>
-        <h1>Train a delivery robot</h1>
-        <p>Follow its routes and see how reward weights change its decisions.</p>
+      <h1 class="brand"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span> Warehouse RL Lab</h1>
+      <div class="run-identity">
+        <p id="run-summary">V0 · Navigation · Q-learning</p>
+        <span id="status" class="status" role="status"><i data-icon="clock"></i><span data-label>Loading</span></span>
       </div>
-      <button id="export" type="button" disabled><i data-icon="download"></i>Download training CSV</button>
+      <div class="run-actions">
+        <button id="configure" type="button" aria-haspopup="dialog"><i data-icon="sliders"></i>Configure</button>
+        <button class="primary" id="start" type="submit" form="setup" disabled><i data-icon="play"></i><span data-label>Start training</span></button>
+        <button class="primary" id="pause" type="button" hidden disabled><i data-icon="pause"></i><span data-label>Pause training</span></button>
+        <button id="replay" type="button" disabled><i data-icon="replay"></i>Replay policy</button>
+      </div>
     </div>
-    <dl class="stats" aria-label="Training summary">
-      <div><dt><i data-icon="stack"></i>Episodes</dt><dd id="episode-stat">0 <small>/ 1,500</small></dd></div>
-      <div><dt><i data-icon="check"></i><span id="completion-label">Completion rate</span> <small>last 25</small></dt><dd id="success-stat">—</dd></div>
-      <div><dt><i data-icon="sum"></i>Mean return <small>last 25</small></dt><dd id="reward-stat">—</dd></div>
-      <div><dt>Exploration ε</dt><dd id="epsilon-stat">—</dd></div>
-    </dl>
-    <div class="columns">
-      <section class="panel run-panel" aria-labelledby="run-heading">
-        <div class="panel-heading"><h2 id="run-heading" tabindex="-1">Training setup</h2><span id="status" class="status" role="status"><i data-icon="clock"></i><span data-label>Loading</span></span></div>
+    <p id="error" class="shell error" role="alert" hidden><i data-icon="alert"></i><span data-label></span></p>
+  </header>
+  <dialog id="run-settings" class="run-settings" aria-labelledby="run-heading">
+      <div class="panel-heading dialog-heading">
+        <h2 id="run-heading" tabindex="-1" autofocus>Run configuration</h2>
+        <button id="close-config" type="button">Close</button>
+      </div>
         <form id="setup">
+          <p id="configuration-note" class="hint" hidden></p>
           <fieldset id="settings" disabled>
             <legend class="sr-only">Training settings</legend>
             <label>Environment<select id="environment">
@@ -81,14 +77,6 @@
               <option value="shared_aisles">V5 · Shared aisles</option>
               <option value="two_learning_robots">V6 · Two learning robots</option>
               <option value="continuous_fulfillment">V7 · Continuous fulfillment</option>
-            </select></label>
-            <label id="training-start-setting" hidden>Training start<select id="training-start">
-              <option id="warm-start-option" value="warm">Warm start from V1</option>
-              <option value="scratch">From scratch</option>
-            </select></label>
-            <label id="layout-training-setting" hidden>Training floors<select id="layout-training">
-              <option value="original">Original only</option>
-              <option value="mixed" selected>Original and parallel aisles</option>
             </select></label>
             <label><span><i data-icon="nodes"></i>Algorithm</span><select id="algorithm">
               <optgroup label="Value-based">
@@ -103,54 +91,85 @@
                 <option value="actor_critic">Actor–Critic</option>
                 <option value="ppo">Proximal Policy Optimization (PPO)</option>
               </optgroup>
-              <optgroup id="fleet-methods" label="Two learning robots" hidden disabled>
-                <option value="ippo">Independent PPO (IPPO)</option>
-                <option value="mappo">Multi-agent PPO (MAPPO)</option>
-              </optgroup>
             </select></label>
-            <label id="traffic-setting"><span><i data-icon="forklift"></i>Traffic</span><select id="traffic"><option value="none">No traffic</option><option value="patrol" selected>Forklift patrol</option></select></label>
-            <label><span><i data-icon="flag"></i>Mission</span><select id="mission"><option value="return">Deliver and return home</option><option value="deliver">Deliver only</option></select></label>
             <label><span><i data-icon="stack"></i>Episodes</span><input id="episodes" type="number" min="25" max="3000" step="1" value="1500" required></label>
+            <label id="layout-training-setting" hidden>Training floors<select id="layout-training">
+              <option value="original">Original only</option>
+              <option value="mixed" selected>Original and parallel aisles</option>
+            </select></label>
             <label><span><i data-icon="hash"></i>Random seed</span><input id="seed" type="number" min="0" max="4294967295" step="1" value="42" required></label>
-            <label><span><i data-icon="scale"></i>Reward profile</span><select id="profile"><option value="balanced">Operational</option><option value="efficiency">Time + energy</option><option value="sparse">Delivery + failure</option></select></label>
-            <label><span><i data-icon="exposure"></i>Exposure cost / tick</span><input id="exposure" type="number" min="0" max="20" step="0.05" value="0.15" required></label>
           </fieldset>
-          <p id="environment-note" class="hint" hidden></p>
-          <p id="training-start-note" class="hint" hidden></p>
-          <p id="profile-note" class="hint">Scores delivery, time, energy, forklift clearance, blocked moves, and failure.</p>
+          <p id="environment-note" class="hint"></p>
+          <details id="reward-settings" class="advanced-settings" hidden>
+            <summary><i data-icon="scale"></i>Reward weights</summary>
+            <p id="reward-settings-note" class="hint">Applies to the next run in this environment. Set a weight to 0 to disable that term.</p>
+            <fieldset id="reward-weight-settings" class="numeric-settings" aria-describedby="reward-settings-note" disabled>
+              <legend class="sr-only">Reward weights</legend>
+              <div id="reward-weight-fields" class="numeric-fields"></div>
+              <button id="reset-reward-weights" type="button"><i data-icon="reset"></i>Reset reward weights</button>
+            </fieldset>
+          </details>
           <details id="advanced-settings" class="advanced-settings" hidden>
             <summary><i data-icon="sliders"></i>Advanced hyperparameters</summary>
             <p id="hyperparameter-note" class="hint" aria-live="polite"></p>
-            <fieldset id="hyperparameter-settings" disabled>
+            <fieldset id="hyperparameter-settings" class="numeric-settings" disabled>
               <legend class="sr-only">Algorithm hyperparameters</legend>
-              <div id="hyperparameter-fields" class="hyperparameter-fields"></div>
+              <div id="hyperparameter-fields" class="numeric-fields"></div>
               <button id="reset-hyperparameters" type="button"><i data-icon="reset"></i>Reset to defaults</button>
             </fieldset>
           </details>
-          <p id="paused-note" class="hint" hidden>Changes apply when you start a new run. Resuming uses the original settings.</p>
-          <label id="evaluation-floor-setting" hidden>Evaluation floor<select id="evaluation-floor"></select></label>
-          <div id="fleet-replay-settings" hidden>
-            <label>Replay scenario<select id="fleet-case"></select></label>
-            <label>Frozen policy behavior<select id="fleet-policy-mode">
-              <option value="sampled">Sample actions</option>
-              <option value="greedy">Choose highest-probability action</option>
-            </select></label>
-          </div>
-          <div class="run-actions">
-            <button class="primary" id="start" type="submit" disabled><i data-icon="play"></i><span data-label>Start training</span></button>
-            <button id="pause" type="button" disabled><i data-icon="pause"></i><span data-label>Pause training</span></button>
-            <button id="replay" type="button" disabled><i data-icon="replay"></i>Replay trained policy</button>
-            <button id="reference" type="button" hidden><i data-icon="reference"></i>Play fastest route</button>
-          </div>
-          <p id="policy-evaluation" class="hint" role="status" hidden></p>
-          <a class="monitor-link" href="#episode-grid"><i data-icon="grid"></i>View episode grid</a>
+          <details class="config-presets">
+            <summary>Saved configurations</summary>
+            <fieldset id="config-presets" disabled>
+              <legend class="sr-only">Configuration presets</legend>
+              <div class="preset-row">
+                <label for="preset-name">Configuration name</label>
+                <input id="preset-name" type="text" maxlength="60" placeholder="e.g. Baseline">
+                <button id="save-preset" type="button">Save</button>
+              </div>
+              <div class="preset-row">
+                <label id="preset-phase" for="saved-presets">Saved for this phase</label>
+                <select id="saved-presets"></select>
+                <button id="load-preset" type="button" disabled>Load</button>
+              </div>
+              <p id="preset-status" class="hint" role="status"></p>
+            </fieldset>
+          </details>
+          <details class="monitor-settings">
+            <summary>Grid sampling</summary>
+            <fieldset id="monitor-settings" aria-describedby="monitor-settings-note">
+              <legend class="sr-only">Grid settings for the next run</legend>
+              <label>Episodes per group<select id="monitor-batch">
+                <option value="50">50</option><option value="100" selected>100</option><option value="200">200</option><option value="500">500</option>
+              </select></label>
+              <label>Sample every<select id="monitor-interval">
+                <option value="10" selected>10 episodes</option><option value="20">20 episodes</option><option value="50">50 episodes</option><option value="100">100 episodes</option>
+              </select></label>
+              <label>Maximum episodes shown<select id="monitor-limit">
+                <option value="1">1</option><option value="4">4</option><option value="6">6</option><option value="10" selected>10</option>
+              </select></label>
+            </fieldset>
+            <p id="monitor-settings-note" class="hint">Sampling settings apply to the next run.</p>
+          </details>
+          <details id="replay-settings" hidden>
+            <summary>Policy replay</summary>
+            <label id="evaluation-floor-setting" hidden>Evaluation floor<select id="evaluation-floor"></select></label>
+            <div id="fleet-replay-settings" hidden>
+              <label>Replay scenario<select id="fleet-case"></select></label>
+              <label>Frozen policy behavior<select id="fleet-policy-mode">
+                <option value="sampled">Sample actions or break ties randomly</option>
+                <option value="greedy">Choose highest-scoring action</option>
+              </select></label>
+            </div>
+          </details>
+          <button class="primary" id="start-config" type="submit" disabled><i data-icon="play"></i><span data-label>Start training</span></button>
         </form>
-        <p id="error" class="error" role="alert" hidden><i data-icon="alert"></i><span data-label></span></p>
-      </section>
+  </dialog>
+  <main class="shell workspace">
       <section class="panel floor-panel" aria-labelledby="floor-heading">
         <div class="panel-heading">
-          <div><h2 id="floor-heading" tabindex="-1">Warehouse floor</h2><p id="trace-title">Shortest-path preview · no traffic</p></div>
-          <span class="tick">Tick <span id="tick">00</span></span>
+          <div><h2 id="floor-heading" tabindex="-1" aria-describedby="trace-title">Warehouse map</h2><p id="trace-title" role="status">Loading the warehouse</p></div>
+          <button type="button" id="warehouse-preview" hidden>Warehouse view</button>
         </div>
         <div class="floor-content">
           <div class="floor">
@@ -171,20 +190,34 @@
             <div class="playback">
               <button id="play" type="button" disabled><i data-icon="play"></i><span data-label>Play trace</span></button>
               <label class="scrubber"><span class="sr-only">Trace tick</span><input id="scrub" type="range" min="0" max="0" value="0" disabled></label>
-              <span id="trace-limit">0 / 0</span>
+              <span class="playback-count">Tick <span id="trace-limit">0 / 0</span></span>
               <button id="follow" type="button" disabled><i data-icon="latest"></i>Show latest</button>
             </div>
+            <div class="grid-trace-actions">
+              <button id="jump-to-outcome" type="button" hidden><i data-icon="latest"></i>Jump to outcome</button>
+              <button id="reference" type="button" hidden><i data-icon="reference"></i>Play fastest route</button>
+            </div>
+            <span id="jump-outcome-status" class="sr-only" role="status"></span>
           </div>
           <div class="floor-inspector">
             <div class="event-readout">
               <div><h3>Current transition</h3><p id="event">Play a trace to inspect its transitions.</p></div>
-              <strong id="step-reward" aria-label="Total transition reward">—</strong>
+              <dl class="trace-rewards">
+                <div><dt>Tick reward</dt><dd id="step-reward">—</dd></div>
+                <div><dt>Cumulative reward</dt><dd id="cumulative-reward">—</dd></div>
+              </dl>
             </div>
-            <dl id="reward-terms" class="reward-terms" aria-label="Current transition reward breakdown">
+            <nav class="mobile-analysis" aria-label="Training data">
+              <button id="open-episodes" type="button" aria-haspopup="dialog"><i data-icon="grid"></i>Episodes</button>
+              <button id="open-outcomes" type="button" aria-haspopup="dialog"><i data-icon="chart"></i>Learning outcomes</button>
+            </nav>
+            <details id="trace-details" class="trace-details">
+              <summary>Trace details</summary>
+              <p id="selected-episode-metrics" class="hint" hidden></p>
+              <dl id="reward-terms" class="reward-terms" aria-label="Current transition reward breakdown">
               <div><dt><i data-icon="check"></i>Completion</dt><dd data-term="Delivery">—</dd></div>
               <div><dt><i data-icon="clock"></i>Time</dt><dd data-term="Time">—</dd></div>
               <div><dt><i data-icon="bolt"></i>Energy</dt><dd data-term="Energy">—</dd></div>
-              <div><dt><i data-icon="exposure"></i>Exposure</dt><dd data-term="Exposure">—</dd></div>
               <div><dt><i data-icon="blocked"></i>Blocked</dt><dd data-term="Blocked">—</dd></div>
               <div><dt><i data-icon="failure"></i>Failure</dt><dd data-term="Failure">—</dd></div>
             </dl>
@@ -202,14 +235,32 @@
                 <ol id="shift-order-list"></ol>
               </details>
             </section>
+            </details>
           </div>
         </div>
+        <details id="replay-evaluation" class="trace-details" hidden>
+          <summary>Policy evaluation</summary>
+          <p id="policy-evaluation" class="hint" role="status" hidden></p>
+        </details>
+        <section id="tuning-comparison" aria-labelledby="tuning-heading" hidden>
+          <h3 id="tuning-heading">Tuning comparison</h3>
+          <p id="tuning-status" role="status"></p>
+          <div class="tuning-actions">
+            <button id="evaluate-tuning" type="button" disabled>Save as baseline</button>
+            <button id="clear-tuning" type="button" hidden>Clear baseline</button>
+          </div>
+          <table id="tuning-results" hidden>
+            <caption></caption>
+            <thead><tr><th scope="col">Metric</th><th scope="col">Before</th><th scope="col">After</th><th scope="col">Change</th></tr></thead>
+            <tbody></tbody>
+          </table>
+          <p id="tuning-changes" hidden></p>
+        </section>
         <details class="floor-legend">
           <summary id="map-key-heading">Map key</summary>
           <ul aria-labelledby="map-key-heading">
             <li><canvas data-map-key="loaded" width="60" height="60" aria-hidden="true"></canvas>Loaded robot</li>
             <li><canvas data-map-key="unloaded" width="60" height="60" aria-hidden="true"></canvas>Empty robot</li>
-            <li id="forklift-map-key"><canvas data-map-key="forklift" width="60" height="60" aria-hidden="true"></canvas>Forklift</li>
             <li id="scripted-robot-key" hidden><i class="second-amr-key" aria-hidden="true"></i>Replenishment AMR</li>
             <li id="second-robot-key" hidden><i class="second-amr-key" aria-hidden="true"></i>AMR 2</li>
             <li><canvas data-map-key="parcel" width="60" height="60" aria-hidden="true"></canvas>Parcel</li>
@@ -219,47 +270,70 @@
             <li><canvas data-map-key="wall" width="60" height="60" aria-hidden="true"></canvas>Perimeter wall</li>
             <li id="map-key-outbound"><canvas data-map-key="outbound" width="60" height="60" aria-hidden="true"></canvas>Outbound trail</li>
             <li id="map-key-return" hidden><canvas data-map-key="returning" width="60" height="60" aria-hidden="true"></canvas>Return trail</li>
-            <li id="map-key-patrol" hidden><canvas data-map-key="patrol" width="60" height="60" aria-hidden="true"></canvas>Patrol loop</li>
-            <li id="map-key-exposure" hidden><canvas data-map-key="exposure" width="60" height="60" aria-hidden="true"></canvas>Forklift exposure</li>
             <li id="map-key-preview"><canvas data-map-key="preview" width="60" height="60" aria-hidden="true"></canvas>Preview route</li>
             <li id="map-key-reference" hidden><canvas data-map-key="reference" width="60" height="60" aria-hidden="true"></canvas>Fastest route</li>
           </ul>
         </details>
       </section>
-      <section class="panel curve-panel" aria-labelledby="curve-heading">
-        <div class="panel-heading">
-          <div><h2 id="curve-heading">Learning curve</h2><p>Episode return is the total reward from one training episode.</p></div>
-          <span id="curve-status" class="status"><i data-icon="clock"></i><span data-label>Loading</span></span>
+      <aside class="panel analysis-pane" aria-label="Training analysis">
+        <div id="learning-region">
+          <section class="outcomes-panel" aria-labelledby="outcomes-heading">
+            <div class="panel-heading">
+              <h2 id="outcomes-heading">Learning outcomes</h2>
+              <button id="export" type="button" disabled><i data-icon="download"></i>Download CSV</button>
+            </div>
+            <dl class="stats" aria-label="Training summary">
+              <div><dt>Episodes</dt><dd id="episode-stat">0 <small>/ 1,500</small></dd></div>
+              <div><dt><span id="completion-label">Completion rate</span> <small>last 25</small></dt><dd id="success-stat">—</dd></div>
+              <div><dt>Mean return <small>last 25</small></dt><dd id="reward-stat">—</dd></div>
+              <div><dt>Exploration ε</dt><dd id="epsilon-stat">—</dd></div>
+            </dl>
+            <progress id="progress" max="1500" value="0" aria-label="Training progress" aria-describedby="progress-label"></progress>
+            <span id="progress-label" class="sr-only">0 of 1,500 episodes</span>
+          </section>
+          <details class="curve-panel" id="curve-panel">
+            <summary id="curve-heading">Learning curve <span id="curve-selection" hidden></span></summary>
+            <div id="chart-empty" class="chart-empty">
+              <h3 id="chart-empty-heading"><i data-icon="clock"></i><span data-label>Loading the warehouse</span></h3>
+              <p id="chart-empty-note">The chart will be available when training setup is ready.</p>
+            </div>
+            <figure id="chart-figure" class="chart-figure" hidden>
+              <canvas id="chart" width="420" height="185" role="img" aria-label="Episode returns by training episode" aria-describedby="chart-caption"></canvas>
+              <figcaption id="chart-caption">
+                <ul class="chart-key" aria-label="Chart legend">
+                  <li class="chart-key-dot">Episode return</li>
+                  <li class="chart-key-trend">25-episode rolling average</li>
+                  <li class="chart-key-zero">Zero return</li>
+                </ul>
+              </figcaption>
+            </figure>
+          </details>
         </div>
-        <div id="chart-empty" class="chart-empty">
-          <div role="status">
-            <h3 id="chart-empty-heading"><i data-icon="clock"></i><span data-label>Loading the warehouse</span></h3>
-            <p id="chart-empty-note">The chart will be available when training setup is ready.</p>
-          </div>
-          <a id="chart-setup-link" href="#run-heading" hidden><i data-icon="up"></i>Go to training setup</a>
-        </div>
-        <figure id="chart-figure" class="chart-figure" hidden>
-          <canvas id="chart" width="420" height="185" role="img" aria-label="Episode returns by training episode" aria-describedby="chart-caption"></canvas>
-          <figcaption id="chart-caption">
-            <ul class="chart-key" aria-label="Chart legend">
-              <li class="chart-key-dot">Individual episode</li>
-              <li class="chart-key-trend">Average of up to 25 recent episodes</li>
-              <li class="chart-key-zero">Zero return</li>
-            </ul>
-            <p>Higher dots show better scores. Below zero, penalties outweigh rewards.</p>
-          </figcaption>
-        </figure>
-        <div class="chart-footer">
-          <div><span id="progress-heading">Training progress</span><span id="progress-label">0 of 1,500 episodes</span></div>
-          <progress id="progress" max="1500" value="0" aria-labelledby="progress-heading" aria-describedby="progress-label"></progress>
-        </div>
-      </section>
-      <section class="panel episode-panel" aria-labelledby="episode-heading">
-          <div class="panel-heading"><h2 id="episode-heading">Latest training episode</h2><span id="outcome" class="status"><i data-icon="dot"></i><span data-label>—</span></span></div>
+        <div id="episodes-region">
+          <section class="episode-monitor" aria-labelledby="monitor-heading">
+            <div class="panel-heading monitor-heading">
+              <div><h2 id="monitor-heading" tabindex="-1">Episode grid</h2><p id="monitor-range">Sampled training episodes</p></div>
+              <button id="monitor-view" type="button" hidden><i data-icon="grid"></i><span data-label>Route maps</span></button>
+            </div>
+            <div class="monitor-table" id="monitor-table" hidden>
+              <table aria-label="Sampled training episodes">
+                <thead><tr><th scope="col">Episode</th><th scope="col">Outcome</th><th scope="col">Return</th><th scope="col">Steps</th></tr></thead>
+                <tbody id="monitor-rows"></tbody>
+              </table>
+            </div>
+            <div id="monitor-cards" class="monitor-cards" hidden></div>
+            <div class="monitor-footer">
+              <span id="monitor-status">No episodes recorded yet.</span>
+              <button id="monitor-setup-link" type="button" class="monitor-link">Configure training</button>
+              <button id="monitor-play" type="button" hidden disabled><i data-icon="pause"></i><span data-label>Pause grid</span></button>
+              <progress id="monitor-progress" max="1" value="0" aria-label="Grid playback progress" hidden></progress>
+            </div>
+          </section>
+      <details class="episode-panel" id="latest-episode">
+          <summary>Latest training episode <span id="outcome" class="status"><i data-icon="dot"></i><span data-label>—</span></span></summary>
           <dl class="episode-details">
             <div><dt><i data-icon="steps"></i>Steps</dt><dd id="steps">—</dd></div>
             <div><dt><i data-icon="bolt"></i>Energy used</dt><dd id="energy">—</dd></div>
-            <div><dt><i data-icon="exposure"></i>Exposure ticks</dt><dd id="exposures">—</dd></div>
             <div id="primary-denial-metric" hidden><dt>Order AMR denials</dt><dd id="primary-denials">—</dd></div>
             <div id="scripted-denial-metric" hidden><dt>Replenishment AMR denials</dt><dd id="scripted-denials">—</dd></div>
             <div id="stall-metric" hidden><dt>Stall ticks</dt><dd id="stall-ticks">—</dd></div>
@@ -270,52 +344,37 @@
             <div id="shift-queue-metric" hidden><dt>Order queue ticks</dt><dd id="shift-queue">—</dd></div>
             <div id="shift-backlog-metric" hidden><dt>End backlog</dt><dd id="shift-backlog">—</dd></div>
           </dl>
-      </section>
-    </div>
-    <section id="episode-grid" class="panel episode-monitor" aria-labelledby="monitor-heading">
-      <div class="panel-heading monitor-heading">
-        <div><h2 id="monitor-heading">Episode grid</h2><p id="monitor-range">Recorded episodes play together as training progresses.</p></div>
-        <button id="monitor-play" type="button" disabled><i data-icon="pause"></i><span data-label>Pause grid</span></button>
-      </div>
-      <details class="monitor-settings">
-        <summary><i data-icon="sliders"></i>Grid settings</summary>
-        <fieldset id="monitor-settings" aria-describedby="monitor-settings-note">
-          <legend class="sr-only">Grid settings for the next run</legend>
-          <label><span><i data-icon="stack"></i>Episodes per group</span><select id="monitor-batch">
-            <option value="50">50</option>
-            <option value="100" selected>100</option>
-            <option value="200">200</option>
-            <option value="500">500</option>
-          </select></label>
-          <label><span><i data-icon="steps"></i>Sample every</span><select id="monitor-interval">
-            <option value="10" selected>10 episodes</option>
-            <option value="20">20 episodes</option>
-            <option value="50">50 episodes</option>
-            <option value="100">100 episodes</option>
-          </select></label>
-          <label><span><i data-icon="grid"></i>Maximum maps</span><select id="monitor-limit">
-            <option value="1">1</option>
-            <option value="4">4</option>
-            <option value="6">6</option>
-            <option value="10" selected>10</option>
-          </select></label>
-        </fieldset>
-        <p id="monitor-settings-note">Settings apply when you start a new run.</p>
       </details>
-      <div id="monitor-cards" class="monitor-cards" hidden></div>
-      <div class="monitor-footer">
-        <span id="monitor-status">Waiting for training</span>
-        <progress id="monitor-progress" max="1" value="0" aria-label="Grid playback progress"></progress>
-      </div>
-    </section>
+        </div>
+      </aside>
+      <dialog id="analysis-sheet" class="analysis-sheet" aria-labelledby="analysis-sheet-heading">
+        <div class="panel-heading dialog-heading">
+          <h2 id="analysis-sheet-heading" tabindex="-1" autofocus></h2>
+          <button id="close-analysis" type="button">Close</button>
+        </div>
+      </dialog>
+    <template id="monitor-row">
+      <tr>
+        <th scope="row"><button class="monitor-row-button" type="button" aria-pressed="false"></button></th>
+        <td><span class="monitor-outcome"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use></use></svg><span data-label></span></span><small class="monitor-context" hidden></small></td>
+        <td data-metric="return"></td>
+        <td data-metric="steps"></td>
+      </tr>
+    </template>
     <template id="monitor-card">
       <button class="monitor-card" type="button" aria-pressed="false">
-        <strong></strong>
+        <span class="monitor-card-heading">
+          <span class="monitor-episode"></span>
+          <strong class="monitor-outcome"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use></use></svg><span data-label></span></strong>
+          <span class="monitor-context" hidden></span>
+        </span>
         <canvas width="250" height="250" aria-hidden="true"></canvas>
-        <span class="monitor-summary"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use></use></svg><span data-label></span></span>
+        <span class="monitor-metrics">
+          <span>Return <b data-metric="return"></b></span>
+          <span>Steps <b data-metric="steps"></b></span>
+        </span>
       </button>
     </template>
-    <footer>10 × 10 warehouse · Four directions + wait</footer>
   </main>
 </body>
 </html>

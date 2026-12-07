@@ -8,7 +8,7 @@ Warehouse RL Lab starts with a single autonomous mobile robot (AMR) completing a
 
 ## Phase design
 
-Each phase starts from the preceding phase’s environment rules and defines the changes needed for its research question. Keep earlier phases selectable as controls. Define layout, workflow, fleet size, reward weights, and learning algorithm explicitly in each experiment configuration.
+The experimental phases run from V0 through V7. Each phase starts from the preceding phase’s environment rules and defines the changes needed for its research question. Keep earlier phases selectable as controls. Define layout, workflow, fleet size, reward weights, and learning algorithm explicitly in each experiment configuration.
 
 Each episode resets robot positions, charge, stock, and orders according to the selected scenario. Policy transfer is an explicit training choice. When comparing a warm start with training from scratch, include pretraining in the interaction budget and evaluate both policies on the same target scenarios.
 
@@ -20,9 +20,9 @@ Use one agent instance per learning robot. In fleet phases, each instance acts f
 
 ## Algorithm support
 
-The shared agent is designed to support **Q-learning, SARSA, Deep Q-Network (DQN), REINFORCE, Actor–Critic, and Proximal Policy Optimization (PPO)**. Select the algorithm independently of the phase and give each algorithm the information required by the experiment. Algorithms may encode those observations differently.
+The dashboard offers **Q-learning, SARSA, Deep Q-Network (DQN), REINFORCE, Actor–Critic, and Proximal Policy Optimization (PPO)** in all implemented phases, V0–V7. Select the algorithm independently of the phase and give each algorithm the information required by the experiment. Algorithms may encode those observations differently.
 
-The two learning-robot phases, V6 and V7, also support **Independent PPO (IPPO)** and **Multi-Agent PPO (MAPPO)**. Compare them using the same observations for the acting policies and the same team objective. IPPO trains critics from each robot’s local observations. MAPPO can use joint information in its critic during training.
+In V6 and V7, each robot trains the selected method from local observations, legal actions, and the team reward. The dashboard's PPO option uses local actors and critics. The [phase log](Warehouse_Phase_Log.md) records the Independent PPO (IPPO) and Multi-Agent PPO (MAPPO) pilots. A future comparison may test local versus joint critic information during training while keeping the acting policies' local observations and team reward the same.
 
 ## Rewards and evaluation
 
@@ -124,16 +124,9 @@ From V2 onward, use a battery capacity of **50 synthetic energy units per AMR**.
 | **Reward** | Credit each staged order once. Apply configured operating costs and depletion penalties. |
 | **Policy** | Compare learned movement policies under the same dispatcher, queue, workloads, and validated layouts. Report throughput, queue wait, and backlog against a dispatch reference. |
 
-## V8 Site-based simulation
+## Future possibility
 
-| Component | Design |
-| --- | --- |
-| **Agent** | Start from the V7 fleet workflow and use the fleet size and assignments specified for the site. |
-| **Environment** | Use an approved or measured floor plan. Calibrate travel, pickup, packing, and charging times from site observations. |
-| **State** | Track robot, order, and station state using the site layout and available measurements. |
-| **Action** | Apply the site’s permitted routes, movements, and service rules. |
-| **Reward** | Keep valid order completion as the objective. Set operating costs for the site-specific experiment. |
-| **Policy** | Compare learned policies with a reference under the same site rules. Use separate held-out observations to assess how well the simulator reproduces route times, station waits, and throughput. |
+A site-based simulation could adapt V7 to a facility’s fleet, floor plan and operating rules. It would require an approved floor plan and measured operations data for calibration and validation. See the [warehouse environment roadmap](Warehouse_Environment_Roadmap.md#future-possibility).
 
 ## Confirmation for conflicts
 

@@ -6,16 +6,14 @@ const WarehouseMap = (() => {
   const palette = {
     floor: "#19241f", aisle: "#304239", tile: "#26362e", rack: "#788d7e",
     pale: "#d5e2d6", lime: "#e5f787", returning: "#b9d6a3", reference: "#b6d5e8",
-    preview: "#899c76", amber: "#ffac73", red: "#ff8c7c", parcel: "#eee2b8", home: "#9bc9c4",
+    preview: "#899c76", amber: "#ffac73", parcel: "#eee2b8", home: "#9bc9c4",
     wall: "#46514d", joint: "#35413c", outer: "#586660", lip: "#303d37", edge: "#84938a",
   };
   const routes = {
     outbound: [palette.lime, 3, []],
     returning: [palette.returning, 2.6, [3, 6]],
-    patrol: [palette.amber, 1.8, [6, 6]],
     reference: [palette.reference, 3, [12, 6]],
     preview: [palette.preview, 2, [2, 6]],
-    exposure: [palette.amber, 2.5, [1, 5]],
   };
   const moves = { Up: [0, -1], Right: [1, 0], Down: [0, 1], Left: [-1, 0] };
   const sameCell = (first, second) => first && second && first.every((coordinate, axis) => coordinate === second[axis]);
@@ -94,13 +92,6 @@ const WarehouseMap = (() => {
         box(context, -9, -5.5, 10, 11, 1, name === "loaded" ? palette.parcel : null, palette.floor);
         if (!compact && name === "loaded") stroke(context, [[-4, -5], [-4, 4]], palette.floor, 1.4);
         break;
-      case "forklift":
-        box(context, -13, -9, 19, 18, 2, palette.amber, palette.floor);
-        box(context, -7, -5, 8, 10, 1, palette.floor);
-        stroke(context, [[5, -10], [5, 10]], palette.amber, 2.6);
-        stroke(context, [[6, -6], [14, -6]], palette.amber, 2.8);
-        stroke(context, [[6, 6], [14, 6]], palette.amber, 2.8);
-        break;
       case "parcel":
         box(context, -7, -7, 14, 14, 1, palette.parcel, palette.floor);
         stroke(context, [[0, -6], [0, 5]], palette.floor, 1.5);
@@ -131,7 +122,6 @@ const WarehouseMap = (() => {
       case "blocked":
       case "delivery":
       case "returned":
-      case "collision":
       case "timeout":
         badge(context, name);
         break;
@@ -143,8 +133,7 @@ const WarehouseMap = (() => {
 
   function badge(context, name) {
     const success = name === "delivery" || name === "returned";
-    const color = name === "collision" ? palette.red : success ? palette.lime
-      : name === "wait" ? palette.pale : palette.amber;
+    const color = success ? palette.lime : name === "wait" ? palette.pale : palette.amber;
     if (name === "returned") {
       context.beginPath();
       context.moveTo(-8, -2);
@@ -171,10 +160,6 @@ const WarehouseMap = (() => {
       case "blocked":
         stroke(context, [[-4, 0], [4, 0]], color, 2);
         break;
-      case "collision":
-        stroke(context, [[-3, -3], [3, 3]], color, 1.8);
-        stroke(context, [[3, -3], [-3, 3]], color, 1.8);
-        break;
       case "timeout":
         stroke(context, [[0, -4], [0, 0], [3, 1.5]], color, 1.8);
         break;
@@ -190,7 +175,6 @@ const WarehouseMap = (() => {
       this.layer = document.createElement("canvas");
       this.thumbnail = document.createElement("canvas");
       this.traces = new WeakMap();
-      this.patrolPath = [...world.patrol, world.patrol[0]].map((point) => this.center(point));
       this.buildLayer(this.thumbnail, 250, true);
     }
 
@@ -245,31 +229,23 @@ const WarehouseMap = (() => {
 
     prepare(frames) {
       if (this.traces.has(frames)) return this.traces.get(frames);
-      const headings = (vehicle, initial) => {
-        let angle = initial;
-        return frames.map((frame, index) => {
-          const before = frames[index - 1]?.[vehicle];
-          const after = frame[vehicle];
-          if (before && after && !sameCell(before, after)) angle = direction(before, after);
-          return angle;
-        });
-      };
-      const { patrol } = this.world;
-      const phase = patrol.findIndex((point) => sameCell(point, frames[0].forklift));
-      const forkliftAngle = phase < 0 ? 0 : direction(patrol[(phase + patrol.length - 1) % patrol.length], patrol[phase]);
+      let angle = 0;
       const trace = {
         points: frames.map((frame) => this.center(frame.robot)),
-        robot: headings("robot", 0),
-        forklift: headings("forklift", forkliftAngle),
+        robot: frames.map((frame, index) => {
+          const before = frames[index - 1]?.robot;
+          if (before && !sameCell(before, frame.robot)) angle = direction(before, frame.robot);
+          return angle;
+        }),
       };
       this.traces.set(frames, trace);
       return trace;
     }
 
-    pose(frames, tick, fraction, vehicle, headings) {
+    pose(frames, tick, fraction, headings) {
       const previous = Math.max(0, tick - 1);
-      const destination = frames[tick][vehicle];
-      const origin = frames[previous][vehicle] ?? destination;
+      const destination = frames[tick].robot;
+      const origin = frames[previous].robot;
       const position = this.center(destination.map((coordinate, axis) => origin[axis] + (coordinate - origin[axis]) * fraction));
       const turn = headings[tick] - headings[previous];
       const angle = headings[previous] + Math.atan2(Math.sin(turn), Math.cos(turn)) * fraction;
@@ -282,33 +258,21 @@ const WarehouseMap = (() => {
       const settled = Math.floor(position);
       const frame = frames[settled];
       const trace = this.prepare(frames);
-      const robot = this.pose(frames, target, fraction, "robot", trace.robot);
-      const forklift = frames[target].forklift && this.pose(frames, target, fraction, "forklift", trace.forklift);
+      const robot = this.pose(frames, target, fraction, trace.robot);
       const layer = compact ? this.thumbnail : this.layer;
       const scale = context.canvas.width / size;
       const vehicleScale = this.cellSize / (compact ? 29 : 32);
       context.setTransform(scale, 0, 0, scale, 0, 0);
       context.drawImage(layer, 0, 0, size, size);
 
-      if (forklift) stroke(context, this.patrolPath, ...routes.patrol);
       this.drawRoute(context, trace.points, settled, frame.delivery_tick, robot.position, mode);
-      const eventPoint = this.center(frame.robot);
-      if (frame.exposure && frame.forklift) {
-        stroke(context, [eventPoint, this.center(frame.forklift)], ...routes.exposure);
-      }
-      const overlap = frame.outcome === "collision" && sameCell(frame.robot, frame.forklift);
-      if (forklift) {
-        const point = overlap ? [forklift.position[0] + 10, forklift.position[1]] : forklift.position;
-        glyph(context, "forklift", point, vehicleScale * (overlap ? .57 : 1), forklift.angle, compact);
-      }
-      const robotPoint = overlap ? [robot.position[0] - 10, robot.position[1]] : robot.position;
-      glyph(context, frame.delivery_tick == null ? "loaded" : "unloaded", robotPoint,
-        vehicleScale * (overlap ? .57 : 1), robot.angle, compact);
+      glyph(context, frame.delivery_tick == null ? "loaded" : "unloaded", robot.position,
+        vehicleScale, robot.angle, compact);
       if (frame.delivery_tick != null) {
         const [dockX, dockY] = this.center(this.world.dock);
         glyph(context, "parcel", [dockX, dockY + this.cellSize * .31], this.cellSize / 62);
       }
-      this.drawEvent(context, frame, frames[settled - 1], eventPoint, compact, feedback);
+      this.drawEvent(context, frame, this.center(frame.robot), compact, feedback);
     }
 
     drawRoute(context, points, settled, delivered, position, mode) {
@@ -326,25 +290,10 @@ const WarehouseMap = (() => {
       }
     }
 
-    drawEvent(context, frame, previous, [x, y], compact, feedback) {
+    drawEvent(context, frame, [x, y], compact, feedback) {
       const docked = frame.delivery_tick === frame.tick;
       const badgeScale = compact ? 1.2 : 1;
-      if (frame.outcome === "collision") {
-        const swapped = sameCell(previous?.robot, frame.forklift) && sameCell(previous?.forklift, frame.robot);
-        const [contactX, contactY] = swapped
-          ? this.center(frame.robot.map((coordinate, axis) => (coordinate + frame.forklift[axis]) / 2))
-          : [x, y];
-        if (swapped) {
-          const halfEdge = this.cellSize / 2;
-          const edge = frame.robot[0] === frame.forklift[0]
-            ? [[contactX - halfEdge, contactY], [contactX + halfEdge, contactY]]
-            : [[contactX, contactY - halfEdge], [contactX, contactY + halfEdge]];
-          stroke(context, edge, palette.red, 3);
-        } else {
-          box(context, x - 20, y - 19, 40, 38, 4, null, palette.red);
-        }
-        glyph(context, "collision", swapped ? [contactX, contactY] : [x + 17, y - 17], badgeScale);
-      } else if (frame.outcome === "timeout") {
+      if (frame.outcome === "timeout") {
         glyph(context, "timeout", [x + 16, y - 16], badgeScale);
       } else if (docked || frame.outcome === "delivered" || frame.outcome === "returned") {
         glyph(context, docked ? "delivery" : "returned", [x + 16, y - 16], badgeScale);
@@ -360,8 +309,7 @@ const WarehouseMap = (() => {
       if (feedback < 1) {
         context.globalAlpha = .45 * (1 - feedback);
         const spread = 23 + feedback * 7;
-        box(context, x - spread, y - spread, spread * 2, spread * 2, 6, null,
-          frame.outcome === "collision" ? palette.red : palette.lime);
+        box(context, x - spread, y - spread, spread * 2, spread * 2, 6, null, palette.lime);
         context.globalAlpha = 1;
       }
     }

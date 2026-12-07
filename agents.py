@@ -1,13 +1,24 @@
 from collections import defaultdict, deque
 from copy import deepcopy
+from dataclasses import dataclass
 from math import exp
 from operator import mul
 from random import Random
 
 
+FLEET_ACTION_PRIOR = (2.4, -1.5, -0.8, 0.0, 0.0, 0.0, 0.0)
+
+
 class Agent:
     uses_epsilon = False
     select_before_update = False
+
+    @staticmethod
+    def key(state):
+        if hasattr(state, "key"):
+            return state.key
+        position, _, returning, *mission = state
+        return position, returning, *mission
 
     def start_episode(self, episode, learn):
         pass
@@ -26,6 +37,11 @@ def greedy(values, random_source, actions=None):
     return random_source.choice([action for action in actions if values[action] == best])
 
 
+def exploration_rate(episode, total, minimum, decay_fraction):
+    progress = (episode - 1) / max(1, (total - 1) * decay_fraction)
+    return max(minimum, 1 - progress)
+
+
 class TabularTD(Agent):
     uses_epsilon = True
     select_before_update = True
@@ -38,28 +54,41 @@ class TabularTD(Agent):
         self.alpha = alpha
         self.valid_actions = valid_actions
 
-    @staticmethod
-    def key(state):
-        position, phase, _, returning, *mission = state
-        return position, phase, returning, *mission
+    def allowed(self, state):
+        return state.actions if self.valid_actions is None else self.valid_actions[state[0]]
+
+    def initial_values(self, state):
+        prior = getattr(state, "action_prior", None)
+        if prior is None:
+            return self.initial
+        return tuple(value + 10 * preference for value, preference in zip(self.initial, prior))
+
+    def values_for_update(self, state):
+        key = self.key(state)
+        values = self.values.get(key)
+        if values is None:
+            values = self.values[key] = list(self.initial_values(state))
+        return values
 
     def select(self, state, epsilon, random_source, learn):
-        actions = self.valid_actions[state[0]]
+        actions = self.allowed(state)
         if random_source.random() < epsilon:
+            guide = getattr(state, "guide", None)
+            if guide is not None and random_source.random() < 0.8:
+                return guide
             return random_source.choice(actions)
-        values = self.values.get(self.key(state), self.initial)
-        best = max(values[action] for action in actions)
-        return random_source.choice([action for action in actions if values[action] == best])
+        values = self.values.get(self.key(state)) or self.initial_values(state)
+        return greedy(values, random_source, actions)
 
     def observe(self, state, action, reward, next_state, next_action):
         target = reward
         if next_state is not None:
-            future = self.values[self.key(next_state)]
+            future = self.values_for_update(next_state)
             estimate = future[next_action] if self.on_policy else max(
-                future[option] for option in self.valid_actions[next_state[0]]
+                future[option] for option in self.allowed(next_state)
             )
             target += self.gamma * estimate
-        current = self.values[self.key(state)]
+        current = self.values_for_update(state)
         current[action] += self.alpha * (target - current[action])
 
 
@@ -68,19 +97,16 @@ def activate(value):
 
 
 class QNetwork:
-    def __init__(self, width, height, phases, horizon, actions, random_source, *, feature_count=None):
+    def __init__(self, width, height, horizon, actions, random_source, *, feature_count=None):
         hidden = 16
         self.width = width
         self.cells = width * height
-        self.phases = phases
         self.horizon = horizon
         self.feature_count = feature_count
-        inputs = feature_count if feature_count is not None else self.cells + phases + 3
+        inputs = feature_count if feature_count is not None else self.cells + 3
         self.inputs = [self._weights(hidden, 0.5, random_source) for _ in range(inputs)]
         self.hidden = [self._weights(hidden + 1, 0.35, random_source) for _ in range(hidden)]
         self.output = [self._weights(hidden + 1, 0.25, random_source) for _ in range(actions)]
-        if feature_count is None:
-            self.inputs.append(self._weights(hidden, 0.5, random_source))
 
     @staticmethod
     def _weights(count, scale, random_source):
@@ -89,13 +115,12 @@ class QNetwork:
     def _active_inputs(self, state):
         if self.feature_count is not None:
             return tuple(enumerate(state.features))
-        (column, row), phase, remaining, returning = state
+        (column, row), remaining, returning = state
         return (
             (row * self.width + column, 1.0),
-            (self.cells + phase + 1, 1.0),
-            (self.cells + self.phases + 1, remaining / self.horizon),
-            (self.cells + self.phases + 2, 1.0),
-            (self.cells + self.phases + 3, float(returning)),
+            (self.cells, remaining / self.horizon),
+            (self.cells + 1, 1.0),
+            (self.cells + 2, float(returning)),
         )
 
     def _forward(self, state):
@@ -142,10 +167,10 @@ class QNetwork:
 class DQN(Agent):
     uses_epsilon = True
 
-    def __init__(self, width, height, phases, horizon, actions, gamma, seed,
+    def __init__(self, width, height, horizon, actions, gamma, seed,
                  valid_actions=None, potential=None, *, feature_count=None):
         self.random = Random(seed)
-        self.network = QNetwork(width, height, phases, horizon, actions, self.random, feature_count=feature_count)
+        self.network = QNetwork(width, height, horizon, actions, self.random, feature_count=feature_count)
         self.target = deepcopy(self.network)
         self.replay = deque(maxlen=5000)
         self.transitions = 0
@@ -157,13 +182,20 @@ class DQN(Agent):
     def allowed(self, state):
         return state.actions if self.layout_aware else self.valid_actions[state[0]]
 
+    @staticmethod
+    def values(network, state):
+        values = network.values(state)
+        prior = getattr(state, "action_prior", None)
+        return values if prior is None else [value + 0.1 * preference for value, preference in zip(values, prior)]
+
     def select(self, state, epsilon, random_source, learn):
         actions = self.allowed(state)
         if random_source.random() < epsilon:
-            if self.layout_aware and state.guide is not None and random_source.random() < 0.8:
-                return state.guide
+            guide = getattr(state, "guide", None)
+            if guide is not None and random_source.random() < 0.8:
+                return guide
             return random_source.choice(actions)
-        return greedy(self.network.values(state), random_source, actions)
+        return greedy(self.values(self.network, state), random_source, actions)
 
     def observe(self, state, action, reward, next_state, next_action):
         if self.potential is not None:
@@ -175,8 +207,11 @@ class DQN(Agent):
             for sample_state, sample_action, sample_reward, sample_next in self.random.sample(self.replay, 4):
                 target = sample_reward
                 if sample_next is not None:
-                    values = self.target.values(sample_next)
+                    values = self.values(self.target, sample_next)
                     target += self.gamma * max(values[action] for action in self.allowed(sample_next))
+                prior = getattr(sample_state, "action_prior", None)
+                if prior is not None:
+                    target -= 0.1 * prior[sample_action]
                 self.network.train(sample_state, sample_action, target)
         if self.transitions % 250 == 0:
             self.target = deepcopy(self.network)
@@ -189,22 +224,28 @@ class SoftmaxPolicy(Agent):
         self.preferences = defaultdict(lambda: list(self.initial))
         self.gamma = gamma
 
-    @staticmethod
-    def key(state):
-        position, phase, _, returning = state
-        return position, phase, returning
+    def allowed(self, state):
+        return getattr(state, "actions", self.actions)
+
+    def logits(self, state):
+        logits = self.preferences.get(self.key(state), self.initial)
+        prior = getattr(state, "action_prior", None)
+        return logits if prior is None else tuple(value + offset for value, offset in zip(logits, prior))
 
     def probabilities(self, state):
-        logits = self.preferences.get(self.key(state), self.initial)
-        peak = max(logits)
-        weights = [exp(logit - peak) for logit in logits]
+        logits = self.logits(state)
+        actions = self.allowed(state)
+        peak = max(logits[action] for action in actions)
+        weights = [0.0] * len(logits)
+        for action in actions:
+            weights[action] = exp(logits[action] - peak)
         total = sum(weights)
         return [weight / total for weight in weights]
 
     def select(self, state, epsilon, random_source, learn):
         if learn:
             return random_source.choices(self.actions, self.probabilities(state))[0]
-        return greedy(self.preferences.get(self.key(state), self.initial), random_source)
+        return greedy(self.logits(state), random_source, self.allowed(state))
 
     def _improve(self, state, action, probabilities, step):
         logits = self.preferences[self.key(state)]
@@ -251,10 +292,22 @@ class ActorCritic(SoftmaxPolicy):
         self.discount *= self.gamma
 
 
+@dataclass(frozen=True)
+class FleetPPOSettings:
+    actor_learning_rate: float = 0.002
+    critic_learning_rate: float = 0.005
+    gamma: float = 0.98
+    gae_lambda: float = 0.95
+    clip_ratio: float = 0.2
+    epochs: int = 3
+    rollout_episodes: int = 10
+
+
 class FleetPPO:
-    def __init__(self, *, centralized):
+    def __init__(self, *, centralized, settings=FleetPPOSettings()):
         self.centralized = centralized
-        self.actors = [[2.4, -1.5, -0.8, 0.0, 0.0, 0.0, 0.0] for _ in range(2)]
+        self.settings = settings
+        self.actors = [list(FLEET_ACTION_PRIOR) for _ in range(2)]
         self.critics = [[0.0] * 16] if centralized else [[0.0] * 8 for _ in range(2)]
 
     @staticmethod
@@ -281,6 +334,8 @@ class FleetPPO:
         return tuple(actions), tuple(old_probabilities)
 
     def update(self, rollout, random_source):
+        gamma = self.settings.gamma
+        gae_lambda = self.settings.gae_lambda
         actor_samples = [[], []]
         critic_samples = [[] for _ in self.critics]
         for trajectory in rollout:
@@ -292,8 +347,8 @@ class FleetPPO:
                     inputs = (inputs[0] + inputs[1],)
                 values = [sum(map(mul, weights, features)) for weights, features in zip(self.critics, inputs)]
                 for index, features in enumerate(inputs):
-                    delta = reward + 0.98 * next_values[index] - values[index]
-                    advantages[index] = delta + 0.98 * 0.95 * advantages[index]
+                    delta = reward + gamma * next_values[index] - values[index]
+                    advantages[index] = delta + gamma * gae_lambda * advantages[index]
                     critic_samples[index].append((features, values[index] + advantages[index]))
                 for index, (observation, action, probability) in enumerate(
                         zip(observations, actions, previous_probabilities)):
@@ -304,27 +359,30 @@ class FleetPPO:
         for weights, samples in zip(self.actors, actor_samples):
             self._update_actor(weights, samples, random_source)
         for weights, samples in zip(self.critics, critic_samples):
-            for _ in range(3):
+            for _ in range(self.settings.epochs):
                 random_source.shuffle(samples)
                 for features, target in samples:
                     error = target - sum(map(mul, weights, features))
                     for index, feature in enumerate(features):
-                        weights[index] += 0.005 * error * feature / len(weights)
+                        weights[index] += self.settings.critic_learning_rate * error * feature / len(weights)
 
     def _update_actor(self, weights, samples, random_source):
+        if not samples:
+            return
+        clip_ratio = self.settings.clip_ratio
         mean = sum(sample[-1] for sample in samples) / len(samples)
         deviation = (sum((sample[-1] - mean)**2 for sample in samples) / len(samples) + 1e-8)**0.5
-        for _ in range(3):
+        for _ in range(self.settings.epochs):
             random_source.shuffle(samples)
             for observation, action, old_probability, raw_advantage in samples:
                 probabilities = self.probabilities(weights, observation)
                 advantage = (raw_advantage - mean) / deviation
                 ratio = probabilities[action] / old_probability
-                if (advantage > 0 and ratio > 1.2) or (advantage < 0 and ratio < 0.8):
+                if (advantage > 0 and ratio > 1 + clip_ratio) or (advantage < 0 and ratio < 1 - clip_ratio):
                     continue
                 for index, features in enumerate(zip(*observation.action_features)):
                     gradient = features[action] - sum(map(mul, probabilities, features))
-                    weights[index] += 0.002 * ratio * advantage * gradient
+                    weights[index] += self.settings.actor_learning_rate * ratio * advantage * gradient
 
 
 class PPO(SoftmaxPolicy):

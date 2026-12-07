@@ -1,6 +1,6 @@
 # Warehouse environment implementation log
 
-Manual review is the gate between phases. Each handoff records the scenario, verification results and manual checks. Continue when the reviewer approves the current phase.
+This log covers testing and review for V0 through V7. Manual review is the gate between phases. Each handoff records the scenario, verification results and manual checks. Continue when the reviewer approves the current phase. [Site-based simulation is a future possibility](Warehouse_Environment_Roadmap.md#future-possibility).
 
 | Phase | Deliverable | Manual check | Review status |
 | --- | --- | --- | --- |
@@ -12,7 +12,26 @@ Manual review is the gate between phases. Each handoff records the scenario, ver
 | V5 | Scripted second robot and shared-aisle conflicts | Watch the robots resolve a shared-cell request and a head-on swap | Approved to advance on 20 November 2026 |
 | V6 | Two learning robots and a centralized routing comparison | Inspect both robots' decisions and compare independent PPO, multi-agent PPO and the planner | Approved to advance on 24 November 2026 |
 | V7 | Recurring orders and a packing queue | Check throughput, waiting time and unfinished orders | Verified on 24 November 2026. Awaiting manual review. |
-| V8 | Site-based map and calibration against measured traces | Compare simulation traces with held-out site observations | Queued. Requires an approved site plan and measured traces. |
+
+## Matched single-robot learner comparison
+
+On 27 November 2026, the V1–V5 screen compared all six supported single-robot learner configurations. Each trained from scratch for 1,500 episodes on each of seeds 617, 719 and 823 with the operational reward and exposure weight 0.15. The learners shared the phase's environment and scenario sequence. V4 sampled the original and parallel-aisle floors during training and held out the offset cross-aisle. Frozen greedy replay used both orders, both starting charges from V2 onward, and both scripted arrival times in V5. Replay counts aggregate three independently trained policies per method.
+
+| Phase and evaluation floor | Q-learning | SARSA | DQN | REINFORCE | Actor–Critic | PPO |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| V1 stocked racks | 6/6 | 6/6 | 6/6 | 4/6 | 2/6 | 2/6 |
+| V2 charging dock | 0/12 | 0/12 | 12/12 | 0/12 | 0/12 | 0/12 |
+| V3 packing and staging | 0/12 | 0/12 | 12/12 | 0/12 | 0/12 | 0/12 |
+| V4 original floor | 0/12 | 0/12 | 12/12 | 0/12 | 0/12 | 0/12 |
+| V4 parallel aisles | 0/12 | 0/12 | 12/12 | 0/12 | 0/12 | 0/12 |
+| V4 held-out cross-aisle | 0/12 | 0/12 | 8/12 | 0/12 | 0/12 | 0/12 |
+| V5 shared aisles | 0/24 | 0/24 | 24/24 | 0/24 | 0/24 | 0/24 |
+
+Cells show completed replays. Q-learning, SARSA and DQN matched the 14-tick minimum in all six V1 replays. DQN matched the reference in all V2 replays, 10 of 12 V3 replays, all V4 training-floor replays, five of 12 held-out replays, and 20 of 24 V5 replays. Its eight successful held-out routes averaged 21.25 ticks. The earlier V4 mixed-layout pilot completed 12 of 12 held-out replays on seeds 42–44. The fresh-seed result shows that the observed transfer depends on the trained policy.
+
+Q-learning and SARSA share wall masking and tabular state. REINFORCE, Actor–Critic and PPO test policy-gradient methods with tabular preferences. DQN uses a wall-action mask, station-distance inputs, waypoint-guided exploration and training-only shaping. On the reserved floor DQN can use its supplied geometry, while the tabular configurations start with default values or preferences for that floor. The screen measures each available configuration at equal episode counts. Comparing learning rules or sample efficiency would require matching information, guidance and simulator ticks. The V2 and V3 warm-start pilots below remain evidence for curriculum training.
+
+The [historical results CSV](Warehouse_Phase_Learner_Results.csv) records minimum-time matches, mean successful completion time, mean energy across all replays, V5 stall ticks and simulator ticks summed over training seeds. V4 repeats the same training-tick total across its three evaluation floors. Run `python -m scripts.compare_phase_learners` from the repository root to repeat the protocol on the current engine. The current reward weights match the historical delivery, time, energy, blocked-move and failure terms. Forklift exposure was zero in these V1–V5 scenarios. The archived results come from the 27 November run. The [V0 one-way screen](Warehouse_Algorithm_Comparison.md#november-20-2026-release-verification) and the V6–V7 fleet comparisons cover the other phases with their own protocols.
 
 ## V0 · Navigation control
 
@@ -279,3 +298,41 @@ Simulator tests checked reservation counts, physical queue occupancy, one stagin
 3. Train **Independent PPO** or **Multi-agent PPO** with **1,500 episodes** and seed **42**. Keep the default **Burst · carton first** scenario and **Sample actions**. The displayed replay and the matched dispatch reference each stage **4 of 12** orders for either method. Across the eight burst evaluations per method, the sampled policies average **4.53 orders per 100 ticks**. The CSV records throughput, queue ticks, packing service, depletion and end backlog.
 
 Appendix C of the Markdown report records the V7 pilot. The Word export and integration with `origin/main` remain pending.
+
+## Fleet PPO tuning comparison
+
+The earlier IPPO and MAPPO dashboard supported comparing two runs with the same environment, algorithm, training seed, episode count and reward settings. The comparison froze the sampled policies and reused the scenario and action-draw seeds for 32 V6 trials or 16 V7 shifts per run. V6 reported joint completion and minimum-time matches. V7 reported paced and burst throughput and mean backlog. Both reported stalls and training ticks so comparisons could account for different amounts of simulated time.
+
+The controls covered actor and critic learning rates, discount factor, advantage smoothing, clipping, passes per update and episodes per update. Zero learning rates allowed ablations. The learning-rate ceilings of 0.05 and 0.1 bounded individual updates. The limits of 10 passes and 50 episodes bounded each browser training update. The editable discount also applied to the training-only progress term.
+
+A 25-episode check used seed 42 and the operational reward. Changing only the actor learning rate from 0.002 to 0 changed V6 IPPO staging from 52 to 51 orders across 32 trials and reduced total stalls from 140 to 135 ticks. On V7 MAPPO, the same change increased staging from 37 to 38 orders across 16 shifts and reduced stalls from 463 to 440 ticks. These short ablations verify the workflow. A tuning study would select settings across validation seeds and confirm them on fresh seeds. The pilot results above use the original defaults.
+
+## V6–V7 fleet learner selection
+
+The fleet dashboard uses the same six algorithms as V0–V5. Each AMR trains a separate learner using its local state, legal actions for that tick, and the team reward. The methods use waypoint-based action scores and the fleet's training-only progress shaping. The IPPO and MAPPO records above describe the historical pilots.
+
+The dashboard API completed 25 training episodes and exercised both frozen replay modes for each of the six methods in each fleet phase, using seed 42 and the operational reward. To check the new Q-learning defaults, seed 42 also trained for 1,500 episodes per phase with a learning rate of 0.25, discount factor of 0.98, initial Q-value of zero, minimum exploration of 0.02, and a decay fraction of 0.85. In greedy replay, V6 staged both orders in all eight cases after 51,703 training ticks. V7 staged four and three orders in the two item sequences for each of the paced and burst workloads after 120,000 training ticks. These are single-seed implementation checks. Extending the historical pilot tables to the six methods requires a paired experiment.
+
+## November 27, 2026 · Phase-defined dashboard rewards
+
+The dashboard now applies the selected environment’s reward rules automatically. Previously, the named presets enabled or disabled operating costs across phases. The phase now determines which events count, and scripted runs can supply individual overrides in `reward_weights`. The training CSV records the resolved weights beside the episode reward totals. Legacy API requests with `profile` or `exposure_cost` need to be updated. Use the Git revision cited by an older experiment to reproduce its forklift patrol.
+
+| Phases | Delivery credit | Time cost | Energy cost | Blocked or denied move cost | Failure cost |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| V0–V5 | 100 per completed mission | 0.20 per tick | 0.05 per energy unit | 1 per blocked move | 100 per failed mission |
+| V6 | 50 per staged order | 0.20 per active AMR tick | 0.05 per energy unit | 1 per blocked move | 100 per failed episode |
+| V7 | 50 per staged order | 0.20 per active order tick | 0.05 per energy unit | 0 by default per denied move | 50 per battery depletion |
+
+V5 and V6 still track denied moves and charge their elapsed time and idle energy. In V7, a nonzero `blocked_cost` explicitly penalizes denied moves. Training, frozen-policy replay, and scored route references use the same resolved weights.
+
+Verification used seed 42 and 25 episodes per run. A V0 API check used delivery credit 80 and zero time and energy costs. Training and replay recorded zero for both cost terms, and the route reference awarded 80 at completion. All six dashboard learners completed 25 episodes in each of V6 and V7 with delivery credit 70 and zero energy cost. These checks establish that the new settings reach the simulator. The [December study](../report/evidence/README.md) records the subsequent simulator experiments and their evaluation conditions.
+
+Local and hosted browser smoke checks passed for V0–V7, including V5’s scripted replenishment AMR. Production Site version 13 was deployed from Site source commit `c6efce40f809b2e4a1be448a90add1ecf422ac32`. The tested build included uncommitted changes in `codex/remove-reward-profile`, based on `f244b51`.
+
+### Dashboard reward controls
+
+Training setup now exposes the five reward weights for V0–V7 so users can run a reward ablation under a fixed environment and learner. The controls load the defaults in the table above and keep edits for each environment during the session. The run CSV records the weights applied when training starts.
+
+The local and hosted browser checks verified the default values for all eight phases, then trained V7 Q-learning for 25 episodes with seed 42, completion credit 75 and time cost 0. The CSV recorded both settings and zero time reward, and the dispatch reference awarded 75 at staging. These checks verify the reward controls. The pilot tables and figures still describe their recorded experiments.
+
+Production Site version 14 was verified active at [Warehouse RL Lab](https://warehouse-rl-lab.teamngnew-6178.chatgpt.site). Its source commit is `34a6a258e0a9b0614aae2db4f91eb703e8fc8c9d`. The verified build includes uncommitted changes from `codex/remove-reward-profile`, based on `f244b51`.

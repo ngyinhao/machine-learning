@@ -1,0 +1,16 @@
+phase,condition,seed,algorithm,finished_episodes,finished_ticks,partial_ticks,total_ticks
+V4,q_original,17,q_learning,1038,23978,22,24000
+V4,q_original,42,q_learning,1032,23995,5,24000
+V4,q_original,73,q_learning,1030,23993,7,24000
+V4,dqn_original,17,dqn,766,23950,50,24000
+V4,dqn_original,42,dqn,532,23964,36,24000
+V4,dqn_original,73,dqn,851,23989,11,24000
+V4,dqn_mixed,17,dqn,867,23984,16,24000
+V4,dqn_mixed,42,dqn,631,23995,5,24000
+V4,dqn_mixed,73,dqn,839,23994,6,24000
+V5,peer_visible,17,dqn,811,23996,4,24000
+V5,peer_visible,42,dqn,741,23985,15,24000
+V5,peer_visible,73,dqn,779,23982,18,24000
+V5,peer_hidden,17,dqn,819,23994,6,24000
+V5,peer_hidden,42,dqn,712,23983,17,24000
+V5,peer_hidden,73,dqn,854,23985,15,24000

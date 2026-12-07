@@ -7,6 +7,6 @@ reference-doc: ${.}/Warehouse_RL_Report_Reference.docx
 resource-path:
   - ${.}
 table-of-contents: true
-toc-depth: 1
+toc-depth: 3
 metadata:
   toc-title: Contents
