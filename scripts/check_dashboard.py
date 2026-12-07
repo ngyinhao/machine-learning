@@ -13,10 +13,6 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 ALGORITHMS = ["q_learning", "sarsa", "dqn", "reinforce", "actor_critic", "ppo"]
 
 
-class HostedAssetHandler(SimpleHTTPRequestHandler):
-    extensions_map = {**SimpleHTTPRequestHandler.extensions_map, ".mjs": "text/javascript"}
-
-
 def open_details(page, selector):
     details = page.locator(selector)
     if details.get_attribute("open") is None:
