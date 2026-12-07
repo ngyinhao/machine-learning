@@ -5,14 +5,13 @@ from itertools import product
 
 from fleet import FLEET_CHARGERS, FleetObservation, FleetRun
 from warehouse import (
-    ACTIONS, CHARGE_RATE, DOCK, ENERGY_SCALE, IDLE_ENERGY, LAYOUT, MOVE_ENERGY, PACKING_STATION,
+    ACTIONS, BATTERY_CAPACITY, CHARGE_RATE, DOCK, ENERGY_SCALE, IDLE_ENERGY, LAYOUT, MOVE_ENERGY, PACKING_STATION,
     PICK_BAYS, WAIT, RewardWeights, legal_moves, move_target, resolve_aisle_moves,
 )
 
 
 SHIFT_TICKS = 80
 PACK_TICKS = 3
-CAPACITY = 420
 QUEUE_BAYS = ((6, 5), (7, 4))
 CELLS = (*LAYOUT[:4], "#.##..#..#", *LAYOUT[5:])
 AISLES = legal_moves(CELLS)
@@ -54,7 +53,7 @@ class Order:
 @dataclass
 class ShiftRobot:
     position: tuple
-    charge: int = CAPACITY
+    charge: int = BATTERY_CAPACITY
     job: int | None = None
     depleted: bool = False
     action: int | None = None
@@ -117,7 +116,7 @@ class FulfillmentWarehouse:
         home, bay = FLEET_CHARGERS[index], QUEUE_BAYS[index]
         pick = PICK_BAYS[order.item][1]
         moves = distances(pick)[home] + distances(bay)[pick] + 2 + distances(home)[DOCK]
-        return min(CAPACITY, moves * MOVE_ENERGY + (PACK_TICKS + 1) * IDLE_ENERGY + 30)
+        return min(BATTERY_CAPACITY, moves * MOVE_ENERGY + (PACK_TICKS + 1) * IDLE_ENERGY + 30)
 
     def _goal(self, index):
         robot = self.robots[index]
@@ -187,7 +186,7 @@ class FulfillmentWarehouse:
             )
             order = self.order_for(robot)
             value = (
-                1.0, 1.0, distance / 25, robot.charge / CAPACITY,
+                1.0, 1.0, distance / 25, robot.charge / BATTERY_CAPACITY,
                 float(order is not None and order.pickup_tick is not None),
                 float(order is not None and order.pack_tick is not None),
                 (SHIFT_TICKS - self.tick) / SHIFT_TICKS, float(near),
@@ -235,7 +234,7 @@ class FulfillmentWarehouse:
             spend = IDLE_ENERGY if stayed else MOVE_ENERGY
             charging = action == WAIT and robot.position == FLEET_CHARGERS[index]
             if charging:
-                robot.charge = min(CAPACITY, robot.charge + CHARGE_RATE)
+                robot.charge = min(BATTERY_CAPACITY, robot.charge + CHARGE_RATE)
             else:
                 energy += min(spend, robot.charge)
                 robot.charge = max(0, robot.charge - spend)
@@ -320,7 +319,7 @@ class FulfillmentWarehouse:
                 "order_id": order.id if order else None, "action": ACTIONS[robot.action] if robot.action is not None else None,
                 "outcome": "depleted" if robot.depleted else "running",
                 "cargo": order.item if order and order.pickup_tick is not None and order.delivery_tick is None else None,
-                "charge": robot.charge / ENERGY_SCALE, "charge_capacity": CAPACITY / ENERGY_SCALE,
+                "charge": robot.charge / ENERGY_SCALE, "charge_capacity": BATTERY_CAPACITY / ENERGY_SCALE,
                 "denials": robot.denials, "denied": self.denied[index], "waits": robot.waits,
                 "pickup_tick": order.pickup_tick if order else None, "pack_tick": order.pack_tick if order else None,
                 "delivery_tick": order.delivery_tick if order else None, "target": self._goal(index),

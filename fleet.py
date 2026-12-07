@@ -16,8 +16,9 @@ from warehouse import (
 FLEET_PPO_ALGORITHMS = ("ippo", "mappo")
 FLEET_Q_LEARNING_DEFAULTS = {**TABULAR_DEFAULTS["q_learning"], "alpha": 0.25, "gamma": GAMMA, "initial_q": 0.0}
 FLEET_CHARGERS = (START, REPLENISHMENT_ROUTE[0])
-FLEET_CAPACITY = 210
 FLEET_CASES = tuple(product(PICK_BAYS, BATTERY_STARTS, BATTERY_STARTS))
+FLEET_STANDARD_CASES = tuple((order, "full", "full") for order in PICK_BAYS)
+FLEET_LOW_CHARGE_CASES = tuple((order, "low", "low") for order in PICK_BAYS)
 FLEET_REWARD_WEIGHTS = RewardWeights(delivery_reward=50.0)
 
 
@@ -76,9 +77,6 @@ class FleetWarehouse:
         robot = Warehouse(order=order, battery_case=charge, packing=True)
         robot.position = home
         robot.floor = replace(robot.floor, start=home)
-        robot.initial_charge += FLEET_CAPACITY - robot.battery_capacity
-        robot.charge = robot.initial_charge
-        robot.battery_capacity = FLEET_CAPACITY
         return robot
 
     def copy(self):
@@ -114,7 +112,7 @@ class FleetWarehouse:
                     float(action == WAIT and base.guide == WAIT),
                 ))
             value_features = (
-                1.0, 1.0, base.remaining_steps / 25, robot.charge / FLEET_CAPACITY,
+                1.0, 1.0, base.remaining_steps / 25, robot.charge / robot.battery_capacity,
                 float(robot.cargo is not None), float(robot.pack_tick is not None),
                 (HORIZON - self.tick) / HORIZON, float(near),
             )
@@ -238,11 +236,17 @@ class FleetRun:
     def __init__(self, *, episodes, seed, algorithm, environment,
                  round_trip=False, warm_start=False, layout_training="original",
                  alpha=None, gamma=None, epsilon_min=None, decay_fraction=None, initial_q=None,
-                 reward_weights=None, **ppo_settings):
+                 battery_protocol="full", reward_weights=None, **ppo_settings):
         if (environment, round_trip, warm_start, layout_training) != (self.environment, False, False, "original"):
             raise ValueError("Fleet training uses the original floor and starts from scratch.")
         if not isinstance(algorithm, str) or (algorithm not in AGENTS and algorithm not in FLEET_PPO_ALGORITHMS):
             raise ValueError("Choose a supported fleet algorithm.")
+        if self.environment == "two_learning_robots":
+            if not isinstance(battery_protocol, str) or battery_protocol not in BATTERY_STARTS:
+                raise ValueError("Choose a supported starting-charge protocol.")
+            self.cases = FLEET_LOW_CHARGE_CASES if battery_protocol == "low" else FLEET_STANDARD_CASES
+        elif battery_protocol != "full":
+            raise ValueError("Low-charge trials are unavailable during continuous fulfillment.")
         self.total = episodes
         self.seed = seed
         if reward_weights is not None:
@@ -270,7 +274,7 @@ class FleetRun:
         self.rollout = []
 
     environment = "two_learning_robots"
-    cases = FLEET_CASES
+    cases = FLEET_STANDARD_CASES
     warehouse_type = FleetWarehouse
     reward_weights = FLEET_REWARD_WEIGHTS
     rewards = staticmethod(fleet_rewards)
@@ -377,7 +381,11 @@ class FleetRun:
                 self.rollout.clear()
         return {"episodes": batch, "frames": frames, "complete": len(self.history) == self.total}
 
-    def replay(self, case=FLEET_CASES[0], *, trace=True, sample=None):
+    def replay(self, case=None, *, trace=True, sample=None):
+        if case is None:
+            case = self.cases[0]
+        if case not in self.cases:
+            raise ValueError("Choose a scenario from the run's evaluation panel.")
         random_source = None if sample is None else Random(self.seed ^ (0xF202 + 97 * self.cases.index(case) + sample))
         result, frames = self._episode(case, learn=False, trace=trace, random_source=random_source)
         return {"result": self.compare(case, result), "frames": frames}
