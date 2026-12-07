@@ -14,9 +14,9 @@
 
 - When an assigned task is complete and all required checks and report checkpoints have passed, automatically create a commit containing only the assigned task changes and push its feature branch. Do not request separate confirmation to commit or push.
 - Before committing, re-check the branch status and staged diff. Do not include unassigned, unexpected, or concurrent-chat changes; stop for user direction if the task cannot be committed independently.
-- At handoff, ask only whether to merge the verified feature branch into `main`.
-- When the user authorizes that merge, an assigned integration owner may merge one completed feature branch at a time, push the resulting `main` commit, and run required post-merge checks.
-- Before merging, confirm that no other merge or shared-checkout write is in progress, that the feature branch is up to date with `main`, and that the integration owner has reviewed the merge result for conflicts or unexpected changes. Stop for user direction if a check fails, a conflict appears, or the change exceeds the assigned scope.
+- At handoff, ask only whether to merge the verified feature branch into `main` through a pull request.
+- When the user authorizes that merge, an assigned integration owner may create or update the pull request, wait for its required checks, and merge it through the protected-branch workflow. Do not directly push to `main`.
+- Before creating or merging the pull request, confirm that no other merge or shared-checkout write is in progress, that the feature branch is up to date with `main`, and that the integration owner has reviewed the proposed merge for conflicts or unexpected changes. Stop for user direction if a required check fails, a conflict appears, a review requirement is unmet, or the change exceeds the assigned scope.
 - Automatic commits, pushes, and authorized merges do not authorize deploying or releasing. Obtain or use existing explicit authorization for those actions.
 
 ## Report Checkpoint
@@ -31,5 +31,5 @@
 ## Branch Handoff Checkpoint
 
 - At the final handoff, report the commit and push status of the task's feature branch. After a merge, report the status of `main` as well.
-- When the feature branch has been verified and pushed, name the branch and ask whether to merge it into `main`. Do not separately ask whether to commit or push.
+- When the feature branch has been verified and pushed, name the branch and ask whether to merge it into `main` through a pull request. Do not separately ask whether to commit or push.
 - Skip the merge question if required checks are still pending or failed, the task cannot be committed independently, there is nothing new to merge, or the user asked to keep the work local.
