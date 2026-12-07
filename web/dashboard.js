@@ -61,6 +61,16 @@ const selectedTrainingStarts = new Map();
 const batteryStatusText = (charge, capacity) =>
   `Battery ${number(charge)} / ${number(capacity)} units (${number(100 * charge / capacity, 0)}%)`;
 const layoutSuffix = (result) => result.layout ? ` · ${floorPlan(result.layout).name}` : "";
+const replayScenario = (result) => {
+  if (hasFleet(runConfig?.environment)) return byId("fleet-case").selectedOptions[0].text;
+  const parts = [
+    result.layout && floorPlan(result.layout).name,
+    result.order && `${result.order.toLowerCase()} order`,
+    result.battery_case && `${result.battery_case} starting charge`,
+    result.release_tick != null && `replenishment at tick ${result.release_tick}`,
+  ].filter(Boolean);
+  return parts.length ? parts.join(" · ") : "static floor";
+};
 const trainingTraceLabel = (result) => `Training episode ${number(result.episode, 0)} · ${outcomeLabel(result)}${layoutSuffix(result)} · Return ${signed(result.reward)}`;
 const completed = (result) => result?.outcome === "delivered" || result?.outcome === "returned";
 const episodeGrid = new EpisodeGrid({
@@ -99,7 +109,7 @@ let hyperparameterSchema;
 let runId;
 let runConfig;
 let tunedEvaluation;
-let referenceTrace;
+let replayComparison;
 let total = byId("episodes").valueAsNumber;
 let status = "Loading";
 let pending = false;
@@ -334,7 +344,6 @@ function refreshControls() {
   byId("pause").disabled = paused && pending;
   setLabeledIcon(byId("pause"), paused ? "Resume" : "Pause", paused ? "play" : "pause");
   byId("replay").disabled = pending || running || !history.length;
-  byId("warehouse-preview").disabled = !world;
   byId("export").disabled = !history.length;
   byId("follow").disabled = !latestTrace;
   const tone = running ? "active" : status === "Complete" ? "success" : "";
@@ -1055,7 +1064,6 @@ function setTrace(frames, label, autoplay, duration = 270, mode = "episode", res
   if (!frames?.length) return;
   byId("jump-outcome-status").textContent = "";
   byId("jump-to-outcome").hidden = mode === "preview" || frames.length < 2;
-  byId("warehouse-preview").hidden = mode === "preview";
   player.querySelector(".preview-settings").hidden = mode !== "preview";
   byId("follow").hidden = mode !== "preview" && mode !== "episode";
   if (mode !== "grid") {
@@ -1063,7 +1071,13 @@ function setTrace(frames, label, autoplay, duration = 270, mode = "episode", res
     refreshCurveSelection();
   }
   const evaluation = mode === "policy" || mode === "reference";
-  byId("reference").hidden = mode !== "policy" || !referenceTrace;
+  const comparisonButton = byId("reference");
+  comparisonButton.hidden = !evaluation || !replayComparison?.reference.frames?.length;
+  if (!comparisonButton.hidden) {
+    const reference = replayComparison.reference;
+    setLabeledIcon(comparisonButton, mode === "reference" ? "Back to policy replay" : `Play ${reference.name.toLowerCase()}`,
+      mode === "reference" ? "replay" : "reference");
+  }
   byId("replay-evaluation").hidden = !evaluation || byId("policy-evaluation").hidden;
   const metrics = byId("selected-episode-metrics");
   metrics.hidden = !result;
@@ -1443,7 +1457,6 @@ setup.addEventListener("submit", async (event) => {
     tunedEvaluation = undefined;
     renderTuningResults();
     if (hasFleet(config.environment)) configureFleetCases(config.environment);
-    byId("reference").textContent = hasShift(config.environment) ? "Play dispatch reference" : "Play fastest route";
     history.length = 0;
     averages.length = 0;
     total = runConfig.target_episodes ?? config.episodes;
@@ -1486,8 +1499,9 @@ byId("algorithm").addEventListener("change", () => {
   showHyperparameters();
 });
 byId("environment").addEventListener("change", () => {
+  const environment = byId("environment").value;
   updateEnvironmentSettings();
-  if (traceMode === "preview") previewWarehouse();
+  if (traceMode === "preview" || environment !== runConfig?.environment) previewWarehouse();
 });
 byId("battery-protocol").addEventListener("change", () => {
   const protocol = byId("battery-protocol").value;
@@ -1539,18 +1553,12 @@ for (const dialog of [configDialog, analysisSheet]) {
   });
 }
 
-byId("warehouse-preview").addEventListener("click", () => {
-  const selected = episodeGrid.selected && !mobileLayout.matches ? episodeGrid.selectionButton() : byId("floor-heading");
-  previewWarehouse();
-  selected.focus({ preventScroll: true });
-});
-
 function clearEvaluation() {
   byId("policy-evaluation").hidden = true;
   byId("replay-evaluation").hidden = true;
   byId("replay-evaluation").open = false;
   byId("reference").hidden = true;
-  referenceTrace = null;
+  replayComparison = null;
 }
 
 byId("evaluate-tuning").addEventListener("click", async () => {
@@ -1590,15 +1598,16 @@ function configureFleetCases(environment) {
   menu.selectedIndex = shift ? 2 : 0;
 }
 
-byId("reference").addEventListener("click", () => {
-  if (!referenceTrace) return;
+function showReplayComparison(mode) {
+  const { frames, title, result } = replayComparison[mode];
   following = false;
   queuedTrace = null;
-  const suffix = hasLayouts(runConfig.environment) ? layoutSuffix(referenceTrace[0]) : "";
-  const label = hasShift(runConfig.environment) ? "Centralized dispatch reference"
-    : hasFleet(runConfig.environment) ? "Fastest joint route" : "Fastest route";
-  setTrace(referenceTrace, `${label}${suffix} · ${referenceTrace.length - 1} ticks`, !motion.matches, 270, "reference");
+  setTrace(frames, title, !motion.matches, 270, mode, result);
   byId("floor-heading").focus({ preventScroll: true });
+}
+
+byId("reference").addEventListener("click", () => {
+  if (replayComparison) showReplayComparison(traceMode === "reference" ? "policy" : "reference");
 });
 
 byId("replay").addEventListener("click", async () => {
@@ -1613,8 +1622,6 @@ byId("replay").addEventListener("click", async () => {
         fleet_case: Number(byId("fleet-case").value), policy_mode: byId("fleet-policy-mode").value,
       }),
     });
-    following = false;
-    queuedTrace = null;
     const result = replay.result;
     const missions = replay.evaluation;
     const successes = missions.filter(completed);
@@ -1644,16 +1651,23 @@ byId("replay").addEventListener("click", async () => {
       evaluation.textContent = `${floorSummary}Completed ${successes.length}/${missions.length} across ${scope}. ${fastest.length}/${missions.length} matched the minimum time.${batterySummary}${parked} The replay took ${result.steps} ticks. The fastest completion takes ${result.optimal_steps}.`;
     }
     evaluation.hidden = false;
-    referenceTrace = replay.reference;
-    const fleetContext = hasFleet(runConfig.environment) ? byId("fleet-case").selectedOptions[0].text : "";
-    const context = [
-      `Policy replay after episode ${number(result.episode, 0)}`,
-      outcomeLabel(result) + layoutSuffix(result),
-      fleetContext,
-      `Return ${signed(result.reward)}`,
-    ];
-    setTrace(replay.frames, context.filter(Boolean).join(" · "), !motion.matches, 270, "policy", result);
-    byId("floor-heading").focus({ preventScroll: true });
+    const scenario = replayScenario(result);
+    const referenceName = hasShift(runConfig.environment) ? "Dispatch reference"
+      : hasFleet(runConfig.environment) ? "Fastest joint route" : "Fastest route";
+    const referenceTitle = hasShift(runConfig.environment) ? "Centralized dispatch reference" : referenceName;
+    replayComparison = {
+      policy: {
+        frames: replay.frames,
+        title: `Policy replay · ${scenario} · ${outcomeLabel(result)} · Return ${signed(result.reward)}`,
+        result,
+      },
+      reference: {
+        frames: replay.reference,
+        name: referenceName,
+        title: `${referenceTitle} · ${scenario} · ${(replay.reference?.length ?? 1) - 1} ticks`,
+      },
+    };
+    showReplayComparison("policy");
   } catch (error) {
     showError(error.message);
   } finally {
