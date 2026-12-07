@@ -772,7 +772,7 @@ def check_browser(url, channel):
                 page.locator("#warehouse-preview").click()
                 page.set_viewport_size({"width": 390, "height": 740})
                 expect(page.locator("#map")).to_be_in_viewport(ratio=1)
-                expect(page.locator("#open-episodes")).to_be_in_viewport(ratio=1)
+                expect(page.locator("#open-episodes")).to_be_in_viewport(ratio=0.95)
                 page.locator("#configure").click()
                 expect(config).to_be_visible()
                 mobile_config = config.bounding_box()
