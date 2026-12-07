@@ -207,12 +207,25 @@ def check_saved_run_library(browser, url, records, hosted):
     context = browser.new_context(viewport={"width": 390, "height": 844}, reduced_motion="reduce")
     try:
         page = context.new_page()
+        page.emulate_media(reduced_motion="no-preference")
         page.goto(url)
-        expect(page.get_by_role("heading", name="Factory Display.")).to_be_visible()
-        expect(page.locator("#replay-run option")).to_have_count(3, timeout=20000)
+        expect(page.locator("#play")).to_have_text("Pause")
+        expect(page.locator("#tick")).to_have_attribute("max", "80")
+        page.locator("#tick").fill("79")
+        page.locator("#speed").select_option("2")
+        page.locator("#play").click()
+        expect(page.locator("#readout")).to_have_text(re.compile(r"^0[0-5] / 80$"))
+        expect(page.locator("#play")).to_have_text("Pause")
+        page.emulate_media(reduced_motion="reduce")
+        page.goto(url)
+        expect(page.get_by_role("heading", name=re.compile("Factory Studio.*Reference demo"))).to_be_visible()
+        expect(page.locator("#play")).to_have_text("Play")
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
-        page.get_by_role("link", name="Saved Runs", exact=True).click()
-        expect(page.locator("#library-status")).to_have_text("2 saved runs.")
+        page.locator("#runPanel summary").first.click()
+        expect(page.locator("#phase option")).to_have_count(8)
+        expect(page.locator("#replay-run option")).to_have_count(2, timeout=20000)
+        page.get_by_role("link", name="View results", exact=True).click()
+        expect(page.locator("#library-status")).to_have_text(f"{len(records)} saved runs.")
         for name, phase, href in records:
             page.get_by_role("row").filter(has_text=name).get_by_role("button", name="Review").click()
             expect(page.locator("#detail-name")).to_have_text(name)
@@ -222,15 +235,22 @@ def check_saved_run_library(browser, url, records, hosted):
             expect(page.locator("#detail-settings")).to_contain_text("Simulator SHA-256")
             expect(page.locator("#detail-factory")).to_have_attribute("href", href)
             page.locator("#detail-factory").click()
-            expect(page.locator("#factory-source")).to_have_text("Saved training run", timeout=20000)
-            expect(page.locator("#phaseTitle")).to_contain_text(phase)
-            assert int(page.locator("#tick").get_attribute("max")) > 1
+            expect(page.locator("#runContext")).to_have_text(f"{name} · Live evaluation", timeout=20000)
+            expect(page.locator("#play")).to_be_enabled(timeout=60000)
+            expect(page.locator("#evaluation-status")).to_be_hidden()
+            expect(page.locator("#tick")).to_have_attribute("max", "0")
+            expect(page.locator("#results-link")).to_have_attribute("href", f"/runs.html?{href.split('?')[1]}")
+            page.locator("#runPanel summary").first.click()
+            expect(page.locator("#phase option:checked")).to_contain_text(phase)
+            if phase == "Continuous fulfillment":
+                expect(page.locator("#sample option")).to_have_count(4)
+                page.locator("#sample").select_option("1")
+                expect(page.locator("#play")).to_be_enabled(timeout=60000)
+                expect(page.locator("#evaluation-status")).to_be_hidden()
+            page.locator("#runPanel summary").first.click()
             page.locator("#play").click()
-            expect(page.locator("#readout")).to_have_text(re.compile(r"^(?!00)[0-9]+ /"))
+            expect(page.locator("#readout")).to_have_text(re.compile(r"^(?!00)[0-9]+ /"), timeout=15000)
             expect(page.locator("#units button")).to_have_count(2 if phase == "Continuous fulfillment" else 1)
-            page.locator("#fullscreen-link").click()
-            expect(page.locator("#runContext")).to_have_text(name)
-            expect(page.locator("#runPanel #sourceField")).to_be_hidden()
             page.goto(f"{url}/runs.html")
         if hosted:
             saved_id = records[0][2].split("=")[1]
@@ -917,20 +937,32 @@ def check_browser(url, channel, hosted=False):
                 check_single_robot_algorithms(page)
                 check_reward_weights(page)
                 expect(page.locator("#error")).to_be_hidden()
-                first_name = "Recorded shift sample"
+                choose_setting(page, "algorithm", "ppo")
+                choose_setting(page, "fleet-policy-mode", "sampled")
+                page.locator("#start").click()
+                expect(page.locator("#status")).to_have_text("Complete", timeout=25000)
+                first_name = "PPO shift sample"
                 first_href = save_training_run(page, first_name)
                 expect(page.locator("#run-save-status")).to_contain_text(first_name)
                 assert save_training_run(page, first_name) == first_href
                 choose_setting(page, "environment", "navigation")
+                choose_setting(page, "algorithm", "q_learning")
                 page.locator("#start").click()
                 expect(page.locator("#status")).to_have_text("Complete", timeout=25000)
-                second_name = "Recorded navigation sample"
+                second_name = "Q-learning navigation sample"
                 second_href = save_training_run(page, second_name)
                 assert second_href != first_href
+                choose_setting(page, "algorithm", "dqn")
+                page.locator("#start").click()
+                expect(page.locator("#status")).to_have_text("Complete", timeout=25000)
+                third_name = "DQN navigation sample"
+                third_href = save_training_run(page, third_name)
+                assert third_href not in (first_href, second_href)
                 page.context.close()
                 check_saved_run_library(browser, url, [
                     (first_name, "Continuous fulfillment", first_href),
                     (second_name, "Navigation", second_href),
+                    (third_name, "Navigation", third_href),
                 ], hosted)
                 grid_page = browser.new_page(viewport={"width": 1536, "height": 900}, reduced_motion="no-preference")
                 grid_page.set_default_timeout(5000)
@@ -990,7 +1022,7 @@ def main():
     options = parser.parse_args()
     check = check_hosted if options.hosted else check_local
     check(options.channel)
-    print("Dashboard smoke passed for V0–V7, configuration presets, and two saved replays in a fresh browser context.")
+    print("Dashboard smoke passed for V0–V7, configuration presets, and fresh evaluations of three saved policies.")
 
 
 if __name__ == "__main__":

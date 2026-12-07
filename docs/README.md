@@ -38,9 +38,9 @@ The command generates `docs/report/Warehouse_RL_Lab_Report_Pandoc.docx`. Before 
 
 ## Hosted dashboard
 
-The merged dashboard opens on **Factory Display**. Use **Train** to run the Python training engine in a browser worker. Each tab has its own active training run. When training finishes, use **Keep this result** to save the run by name. Add notes if you want to record why you ran it.
+The dashboard opens in full-window **Factory Studio**. With no saved run selected, the homepage repeats the recorded V7 reference shift. Open the Studio panel for the phase selector, **Phase guide**, **Train**, and **View results**. Use **Train** to run the Python training engine in a browser worker. Each tab has its own active training run. When training finishes, use **Keep this result** to save the run by name.
 
-**Saved Runs** shows the configuration, simulator fingerprint, learning curve, and captured policy evaluation. Open a run in **Factory Display** for its replay. The display also includes recorded reference demos. After publication on [Warehouse RL Lab on ChatGPT Sites](https://warehouse-rl-lab.teamngnew-6178.chatgpt.site), sign in with the same ChatGPT account to open saved runs on another device. The Site indexes runs in D1 and keeps their full archives in R2. In-progress training lives in its original tab. **Saved configurations** are stored in the browser profile.
+**Saved Runs** shows the configuration, simulator fingerprint, learning curve, and captured policy evaluation. Open a new saved run in Studio to start a fresh evaluation using its frozen policy. Choose an evaluation scenario or a sampled fleet trial where available. Each live evaluation ends with its outcome on screen. Older saved runs open their recorded replay. After publication on [Warehouse RL Lab on ChatGPT Sites](https://warehouse-rl-lab.teamngnew-6178.chatgpt.site), sign in with the same ChatGPT account to open saved runs on another device. The Site indexes runs in D1 and keeps their full archives in R2. In-progress training lives in its original tab. **Saved configurations** are stored in the browser profile.
 
 Run `python scripts/build_hosted_dashboard.py` to build the Worker and database migrations into `sites/warehouse-rl-lab/worker-dist`. The hosted URL serves the published version until a new version is deployed.
 

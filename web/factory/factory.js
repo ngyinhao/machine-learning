@@ -45,12 +45,13 @@ const data=savedRun?savedRunData(savedRun):referenceData;
 const requestedPhase=query.has("phase")?Number(query.get("phase")):7;
 const initialPhase=savedRun?data.phases.findIndex(Boolean):data.phases[requestedPhase]?requestedPhase:7;
 const immersive=document.body.classList.contains("floor-mode");
-const policyRuns=window.factoryPolicyRuns;
+const runnable=immersive&&savedRun?.archive.policy?.version===1;
 const canvas=$("scene"), labelCanvas=$("sceneLabels"), ctx=labelCanvas.getContext("2d");
 const renderStatus=$("sceneStatus");
 let renderer;
 const motion=matchMedia("(prefers-reduced-motion: reduce)");
-const state={phase:initialPhase,scenario:"Paced arrivals",tick:0,selected:0,mode:"orbit",yaw:.74,pitch:.79,zoom:1,panX:0,panZ:0,replaySource:query.get("source")==="reference"?"reference":"policy",policy:"ippo",draw:0,play:!motion.matches&&!savedRun,ambient:0};
+const state={phase:initialPhase,scenario:"Paced arrivals",tick:0,selected:0,mode:"orbit",yaw:.74,pitch:.79,zoom:1,panX:0,panZ:0,play:!motion.matches&&!savedRun&&(!immersive||initialPhase===7),ambient:0};
+let live;
 const unitNames=["AMR 01","AMR 02"];
 const theme=getComputedStyle(document.documentElement);
 const colors=["--amr-first","--amr-second"].map(property=>theme.getPropertyValue(property).trim());
@@ -92,7 +93,8 @@ const label=(id,text)=>{$(id).textContent=text};
 const visibleTick=()=>Math.min(Math.floor(state.tick),maxTick());
 const current=()=>seq[visibleTick()];
 const maxTick=()=>seq.length-1;
-const isPolicyReplay=()=>!savedRun&&immersive&&state.phase===7&&state.replaySource==="policy";
+const visibleEndTick=()=>live?.result?maxTick():live?.horizon??maxTick();
+const loopsReference=()=>immersive&&!savedRun&&state.phase===7;
 const clean=value=>value==null?"—":String(value).replaceAll("_"," ");
 const tickText=t=>String(t).padStart(2,"0");
 function node(tag,txt){const n=document.createElement(tag);if(txt!=null)n.textContent=txt;return n}
@@ -103,56 +105,126 @@ function renderPhases(){
 }
 function displayUrl(path){
   const selection=new URLSearchParams(savedRun?{run:runId}:{phase:state.phase,scenario:state.scenario});
-  if(!savedRun&&path.endsWith("floor.html"))selection.set("source","reference");
   return `${path}?${selection}`;
 }
 async function loadRunOptions(){
   const select=$("replay-run");
+  const base=immersive?`/?phase=${state.phase}`:"/factory/";
   select.addEventListener("change",()=>{
-    location.assign(select.value?`/?run=${encodeURIComponent(select.value)}`:"/");
+    location.assign(select.value?`/?run=${encodeURIComponent(select.value)}`:base);
   });
   try{
     const response=await fetch("/api/runs");
     const payload=await response.json();
     if(!response.ok)throw new Error(payload.error);
-    for(const run of payload.runs)select.add(new Option(run.name,run.id));
+    for(const run of payload.runs){
+      if(!immersive||run.environment===phases[state.phase])select.add(new Option(run.name,run.id));
+    }
     select.value=savedRun?runId:"";
-  }catch{
+  }catch(error){
     const status=$("replay-library-status");
     status.hidden=false;
-    status.textContent="Saved runs are temporarily unavailable.";
+    status.textContent=error.message||"Saved runs are temporarily unavailable.";
   }
 }
-function loadPolicy(scenario, policy, draw=0){
-  state.scenario=scenario;state.policy=policy;state.draw=draw;state.tick=0;
-  const run=policyRuns.policies[policy][scenario][draw];
-  seq=run.frames;floor=data.phases[7].scenarios[scenario].floor;
-  buildScene();key="";
-  $("tick").max=maxTick();
-  label("policyMeta",policyRuns.trainingShifts.toLocaleString()+" training shifts · Seed "+policyRuns.seed+" · Draw "+(draw+1)+"/4");
-  update();drawScene();
+
+async function factoryRequest(action, payload){
+  if(window.warehouseRequest){
+    const input=action==="factory-start"?{...payload,archive:savedRun.archive}:payload;
+    return window.warehouseRequest(action,input);
+  }
+  const response=await fetch(`/api/${action}`,{
+    method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload),
+  });
+  const body=await response.json();
+  if(!response.ok)throw new Error(body.error||"Could not run the evaluation.");
+  return body;
 }
+
+function evaluationStatus(message){
+  const status=$("evaluation-status");
+  status.hidden=!message;
+  status.textContent=message;
+}
+
+async function startEvaluation(scenario=null,sample=0,autoplay=!motion.matches){
+  const evaluation=live={loading:true,scenario,sample};
+  state.play=false;
+  $("play").disabled=true;
+  evaluationStatus("Starting live evaluation…");
+  try{
+    const initial=await factoryRequest("factory-start",{run_id:runId,scenario,sample});
+    if(evaluation!==live)return;
+    Object.assign(evaluation,initial);
+    const scenarioSelect=$("scenario");
+    scenarioSelect.replaceChildren(...initial.scenarios.map((name,index)=>new Option(name,index)));
+    scenarioSelect.value=initial.scenario;
+    scenarioSelect.closest("label").hidden=initial.scenarios.length<2;
+    const sampleSelect=$("sample");
+    sampleSelect.replaceChildren(...Array.from({length:initial.samples},(_,index)=>new Option(`Sample ${index+1}`,index)));
+    sampleSelect.value=sample;
+    sampleSelect.closest("label").hidden=initial.samples<2;
+    seq=[initial.frame];floor=initial.floor;
+    state.tick=0;state.play=autoplay;key="";
+    $("tick").max=0;
+    buildScene();update();drawScene();
+    evaluationStatus("");
+  }catch(error){
+    if(evaluation!==live)return;
+    evaluation.failed=true;
+    evaluationStatus(error.message);
+  }finally{
+    if(evaluation===live){
+      evaluation.loading=false;
+      $("play").disabled=false;
+    }
+  }
+}
+
+async function nextEvaluationFrame(){
+  const evaluation=live;
+  const cursor=maxTick();
+  evaluation.pending=true;
+  try{
+    const {frame,result}=await factoryRequest("factory-step",{evaluation_id:evaluation.evaluation_id,cursor});
+    if(evaluation!==live)return;
+    seq.push(frame);
+    evaluation.result=result;
+    $("tick").max=maxTick();
+    update();drawScene();
+  }catch(error){
+    if(evaluation!==live)return;
+    state.play=false;
+    evaluation.failed=true;
+    evaluationStatus(error.message);
+    update();
+  }finally{
+    evaluation.pending=false;
+  }
+}
+
 function updateRunControls(info){
   $("phase").value=state.phase;
-  $("replaySource").value=state.replaySource;
-  $("sourceField").hidden=Boolean(savedRun)||state.phase!==7;
-  $("policyField").hidden=$("policyMeta").hidden=!isPolicyReplay();
-  label("runContext",savedRun?savedRun.name:`V${state.phase} · ${isPolicyReplay()?"Recorded trained":"Reference"} replay`);
-  label("replayDescription",savedRun?info.description:savedRunError?savedRunError:isPolicyReplay()
-    ?"The numbered robots replay actions sampled from a frozen V7 policy. Yard motion is separate from the evaluation."
-    :info.description+(state.phase===7?" The numbered robots follow a recorded reference run. Yard motion is separate from the evaluation.":" This is a recorded reference run."));
+  label("runContext",savedRun?`${savedRun.name} · ${runnable?"Live evaluation":"Recorded replay"}`:`V${state.phase} · Reference demo`);
+  label("replayDescription",runnable
+    ?"The saved policy chooses actions in a fresh simulation. Its learned parameters stay fixed throughout the evaluation."
+    :savedRunError||info.description);
+  if(loopsReference()){
+    label("replayDescription",`${info.description} This recorded reference shift repeats. Select a saved V7 policy to run a live evaluation.`);
+  }
+  $("results-link").href=savedRun?`/runs.html?run=${encodeURIComponent(runId)}`:"/runs.html";
 }
 function activate(phase, scenario){
   const info=data.phases[phase],scenarioNames=Object.keys(info.scenarios);
   state.phase=phase; state.scenario=scenario??scenarioNames[0];
-  Object.assign(state,{tick:0,draw:0,selected:0});
+  Object.assign(state,{tick:0,selected:0});
   const scenarioSelect=$("scenario");
   scenarioSelect.replaceChildren(...scenarioNames.map(name=>{const n=node("option",name);n.value=name;return n}));
   scenarioSelect.value=state.scenario;
   scenarioSelect.closest("label").hidden=scenarioNames.length<2;
   if(immersive){
     updateRunControls(info);
-    $("display-link").href=displayUrl("/");
+    $("display-link").href=displayUrl("/factory/");
   }else{
     [...$("phases").children].forEach((b,i)=>b.setAttribute("aria-pressed",String(i===phase)));
     label("phaseTag",`V${phase} · ${savedRun?"SAVED RUN":"REFERENCE DEMO"}`);label("phaseTitle",info.title);label("contextTitle",savedRun?"Captured policy replay":`What changed in V${phase}?`);
@@ -163,11 +235,8 @@ function activate(phase, scenario){
   $("shift").hidden=!frames.some(frame=>frame.shift);
   const unitCount=frames[0]?.fleet?.length??1;
   $("units").replaceChildren(...unitNames.slice(0,unitCount).map((name,i)=>button(name,()=>selectUnit(i))));
-  if(isPolicyReplay()){
-    loadPolicy(state.scenario,state.policy);
-    return;
-  }
   ({floor,frames:seq}=info.scenarios[state.scenario]);
+  if(runnable)seq=seq.slice(0,1);
   buildScene();key="";
   $("tick").max=maxTick();
   update();drawScene();
@@ -186,7 +255,17 @@ function resetCamera(mode="orbit"){
 }
 function selectMode(mode){if(state.mode!==mode)resetCamera(mode);update();drawScene()}
 function togglePlay(){
-  if(!state.play&&state.tick>=maxTick()){if(isPolicyReplay())loadPolicy(state.scenario,state.policy,(state.draw+1)%4);else state.tick=0}
+  if(live?.failed){
+    startEvaluation(live.scenario,live.sample,true);
+    return;
+  }
+  if(!state.play&&state.tick>=maxTick()){
+    if(live?.result){
+      startEvaluation(live.scenario,live.sample,true);
+      return;
+    }
+    if(!live)state.tick=0;
+  }
   state.play=!state.play;update();drawScene();
 }
 function go(t){state.tick=minmax(Number(t),0,maxTick());state.play=false;update();drawScene()}
@@ -205,11 +284,11 @@ function update(){
   $("play").textContent=state.play?"Pause":"Play";
   for(const id of ["orbit","plan","follow"])$(id).setAttribute("aria-pressed",String(id===state.mode));
   if(!u)return;
-  const currentKey=[state.phase,state.scenario,state.policy,state.draw,index,state.selected].join("/");
+  const currentKey=[state.phase,state.scenario,index,state.selected,visibleEndTick()].join("/");
   if(currentKey===key)return;
   key=currentKey;
-  $("tick").value=index;label("readout",tickText(index)+" / "+tickText(maxTick()));
-  $("tick").setAttribute("aria-valuetext","Tick "+index+" of "+maxTick());
+  $("tick").value=index;label("readout",tickText(index)+" / "+tickText(visibleEndTick()));
+  $("tick").setAttribute("aria-valuetext","Tick "+index+" of "+visibleEndTick());
   label("unitCount",String(fleet(f).length).padStart(2,"0")+" ON FLOOR");
   label("unitTitle",unitNames[state.selected]);
   const selectedOrder=shift?.orders?.find(o=>o.id===u.order_id);
@@ -453,9 +532,22 @@ function animate(now){
   const delta=last?Math.min(45,now-last):0;last=now;let dirty=false;
   if(state.play){
     state.tick+=delta/475*Number($("speed").value);
-    if(state.tick>=maxTick()){
-      if(isPolicyReplay()&&state.tick>=maxTick()+2){loadPolicy(state.scenario,state.policy,(state.draw+1)%4)}
-      else if(!isPolicyReplay()){state.tick=maxTick();state.play=false}
+    if(live){
+      state.tick=Math.min(state.tick,maxTick());
+      if(live.result&&state.tick>=maxTick()){
+        state.play=false;
+        const result=live.result;
+        const completed=result.orders_completed!=null?` · ${result.orders_completed} orders staged`:"";
+        evaluationStatus(`${clean(result.outcome)} · ${result.steps} ticks${completed}`);
+      }else if(!live.result&&!live.pending&&state.tick>=maxTick()-.5){
+        nextEvaluationFrame();
+      }
+    }else if(state.tick>=maxTick()){
+      if(loopsReference()){
+        if(state.tick>=maxTick()+2)state.tick=0;
+      }else{
+        state.tick=maxTick();state.play=false;
+      }
     }
     dirty=true;
   }
@@ -464,24 +556,21 @@ function animate(now){
   requestAnimationFrame(animate);
 }
 $("scenario").addEventListener("change",e=>{
-  if(isPolicyReplay())loadPolicy(e.target.value,state.policy);else activate(state.phase,e.target.value);
+  if(runnable)startEvaluation(Number(e.target.value),live.sample);
+  else activate(state.phase,e.target.value);
 });
 if(immersive){
   const stage=$("stage"), runPanel=$("runPanel"), inspector=$("floorInspector"), toolbar=$("floorControls");
   const toggle=$("togglePanels");
   const compact=matchMedia("(max-width: 700px), (max-height: 540px)");
   const panels=toggle.getAttribute("aria-controls").split(" ").map($);
-  $("phase").replaceChildren(...data.phases.flatMap(({title},phase)=>{
+  $("phase").replaceChildren(...referenceData.phases.map(({title},phase)=>{
     const option=node("option",`V${phase} · ${title}`);
     option.value=phase;
     return option;
   }));
-  $("phase").addEventListener("change",e=>activate(Number(e.target.value)));
-  $("replaySource").addEventListener("change",e=>{
-    state.replaySource=e.target.value;
-    activate(state.phase,state.scenario);
-  });
-  $("policy").addEventListener("change",e=>loadPolicy(state.scenario,e.target.value));
+  $("phase").addEventListener("change",e=>location.assign(`/?phase=${e.target.value}`));
+  $("sample").addEventListener("change",e=>startEvaluation(live.scenario,Number(e.target.value)));
   function togglePanels(){
     const hidden=stage.toggleAttribute("data-panels-hidden");
     for(const panel of panels)panel.hidden=hidden;
@@ -517,7 +606,10 @@ if(immersive){
 }
 $("tick").addEventListener("input",e=>go(e.target.value));
 $("play").addEventListener("click",togglePlay);
-$("restart").addEventListener("click",()=>go(0));
+$("restart").addEventListener("click",()=>{
+  if(live)startEvaluation(live.scenario,live.sample);
+  else go(0);
+});
 $("route").addEventListener("change",drawScene);
 for(const id of ["orbit","plan","follow"])$(id).addEventListener("click",()=>selectMode(id));
 function pan(dx,dy){
@@ -615,14 +707,13 @@ if(savedRun&&!immersive){
   $("factory-lede").textContent=`The requested saved run could not be opened. ${savedRunError}`;
 }
 if(immersive&&savedRunError){
-  $("runContext").textContent="Reference replay";
   $("runPanel").open=true;
+  evaluationStatus(savedRunError);
 }
-if(!immersive){
-  if(!savedRun)renderPhases();
-  loadRunOptions();
-}
+if(!immersive&&!savedRun)renderPhases();
 const initialScenarios=data.phases[initialPhase].scenarios;
 const requestedScenario=query.get("scenario");
 activate(initialPhase,Object.hasOwn(initialScenarios,requestedScenario)?requestedScenario:undefined);
+loadRunOptions();
+if(runnable)startEvaluation();
 new ResizeObserver(resize).observe(canvas);requestAnimationFrame(animate);

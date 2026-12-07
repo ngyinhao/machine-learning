@@ -3,37 +3,37 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="description" content="Explore the 3D warehouse and replay recorded reference routes or V7 trained policies.">
+  <meta name="description" content="Watch the warehouse floor, evaluate a saved policy, or explore a reference route.">
   <title>Factory Studio | Warehouse RL Lab</title>
-  <link rel="stylesheet" href="factory.css">
-  <link rel="stylesheet" href="factory-floor.css">
-  <script src="factory-data.js" defer></script>
-  <script src="factory-policy-data.js" defer></script>
-  <script type="module" src="factory.js"></script>
+  <link rel="stylesheet" href="/factory/factory.css">
+  <link rel="stylesheet" href="/factory/factory-floor.css">
+  <script src="/factory/factory-data.js" defer></script>
+  <script type="module" src="/factory/factory.js"></script>
 </head>
 <body class="floor-mode">
-  <main class="stage full-stage" id="stage" aria-label="Interactive warehouse replay">
+  <main class="stage full-stage" id="stage" aria-label="Interactive warehouse simulation">
     <canvas id="scene" tabindex="0" role="img" aria-label="3D warehouse. Drag or use arrow keys to orbit, Shift and drag or Shift and arrows to pan, scroll or pinch to zoom, or press Home to fit the whole warehouse."></canvas>
     <canvas id="sceneLabels" aria-hidden="true"></canvas>
     <p id="sceneStatus" role="status" hidden></p>
 
     <details class="floor-run" id="runPanel">
       <summary>
-        <h1>Factory Studio <span class="run-context" id="runContext">V7 · Trained replay</span></h1>
+        <h1>Factory Studio <span class="run-context" id="runContext">Loading warehouse</span></h1>
       </summary>
       <div class="panel-body">
         <label class="run-field" for="phase">Phase
           <select id="phase"><option value="7">V7 · Continuous fulfillment</option></select>
         </label>
+        <label class="run-field" for="replay-run">Saved run
+          <select id="replay-run"><option value="">Reference demo</option></select>
+        </label>
+        <p class="run-meta" id="replay-library-status" role="status" hidden></p>
         <div class="run-fields">
           <label class="run-field" for="scenario">Scenario
             <select id="scenario"><option>Paced arrivals</option><option>Burst arrivals</option></select>
           </label>
-          <label class="run-field" for="replaySource" id="sourceField">Replay
-            <select id="replaySource"><option value="policy">Trained policy</option><option value="reference">Reference</option></select>
-          </label>
-          <label class="run-field" for="policy" id="policyField">Policy
-            <select id="policy"><option value="ippo">IPPO</option><option value="mappo">MAPPO</option></select>
+          <label class="run-field" for="sample" hidden>Sample
+            <select id="sample"></select>
           </label>
         </div>
         <p class="run-meta" id="policyMeta"></p>
@@ -41,13 +41,13 @@
           <dl><div><dd id="done"></dd><dt>Staged</dt></div><div><dd id="queue"></dd><dt>Queued</dt></div><div><dd id="backlog"></dd><dt>Backlog</dt></div></dl>
         </section>
         <details class="provenance">
-          <summary>About this replay</summary>
+          <summary>About this run</summary>
           <p id="replayDescription"></p>
         </details>
         <nav class="floor-links" aria-label="Related views">
-          <a href="/" id="display-link">Factory Display</a>
+          <a href="/factory/" id="display-link">Phase guide</a>
           <a href="/train/">Train</a>
-          <a href="/runs.html">Saved Runs</a>
+          <a href="/runs.html" id="results-link">View results</a>
         </nav>
       </div>
     </details>
@@ -72,8 +72,8 @@
     <div class="floor-controls" id="floorControls">
       <div class="transport" id="playbackControls" aria-label="Playback controls">
         <button id="play" class="primary" type="button">Play</button>
-        <button id="restart" type="button" aria-label="Restart replay" title="Restart replay">↻</button>
-        <div class="seek"><label for="tick">Replay tick</label><input id="tick" type="range" min="0" max="80" value="0"></div>
+        <button id="restart" type="button" aria-label="Restart run" title="Restart run">↻</button>
+        <div class="seek"><label for="tick">Simulation tick</label><input id="tick" type="range" min="0" max="80" value="0"></div>
         <output id="readout" for="tick"></output>
         <label class="sr" for="speed">Playback speed</label>
         <select id="speed"><option value=".5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option></select>
@@ -92,6 +92,7 @@
       <div class="floor-options" id="floorOptions">
         <span class="gestures">Drag to orbit · Scroll to zoom · Shift-drag to pan</span>
         <label><input id="route" type="checkbox"> Route</label>
+        <p class="run-meta" id="evaluation-status" role="status" hidden></p>
       </div>
     </div>
   </main>

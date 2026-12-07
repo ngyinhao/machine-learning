@@ -658,3 +658,5 @@ This V0 Q-learning demonstration was captured on the hosted dashboard on 4 Decem
 1. **Configure**, at the top, opens the phase, learner, seed, and training-budget controls.
 2. **Learning outcomes**, on the right, reports training progress and recent performance. **Download CSV** exports the training records.
 3. **Trained policy replay**, on the left, shows the frozen policy's path and the current transition. **Play fastest route** opens the matched route reference for navigation.
+
+The subsequent Factory Studio adds a live view of a newly saved policy. It starts a fresh scenario, applies the frozen policy one simulation tick at a time, and displays the terminal outcome. The homepage's repeating V7 reference is an illustration of the fixed-length workload. These display features do not add trials to the reported experiments.

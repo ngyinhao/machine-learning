@@ -5,7 +5,7 @@ from heapq import heappop, heappush
 from itertools import count, product
 from random import Random
 
-from agents import DQN, FLEET_ACTION_PRIOR, FleetPPO, FleetPPOSettings, exploration_rate
+from agents import DQN, FLEET_ACTION_PRIOR, FleetPPO, FleetPPOSettings, collect_episode, exploration_rate
 from warehouse import (
     ACTIONS, AGENTS, BATTERY_STARTS, CHARGE_RATE, ENERGY_SCALE, EXPLORATION_DEFAULTS, GAMMA, HORIZON,
     FAILURE_OUTCOMES, MOVE_ENERGY, ORIGINAL_LAYOUT, PICK_BAYS, REPLENISHMENT_ROUTE, REWARD_TERMS, START,
@@ -296,8 +296,12 @@ class FleetRun:
         return AGENTS[self.algorithm](seed, False)
 
     def _episode(self, case, *, learn, trace, random_source=None):
+        return collect_episode(self._episode_steps(case, learn=learn, trace=trace, random_source=random_source), trace)
+
+    def _episode_steps(self, case, *, learn, trace, random_source=None):
         warehouse = self.warehouse_type(*case)
-        frames = [warehouse.frame()] if trace else None
+        if trace:
+            yield warehouse.frame()
         totals = dict.fromkeys(REWARD_TERMS, 0.0)
         trajectory = []
         energy = 0.0
@@ -321,7 +325,7 @@ class FleetRun:
             for term, value in rewards.items():
                 totals[term] += value
             if trace:
-                frames.append(warehouse.frame(events, rewards))
+                yield warehouse.frame(events, rewards)
             next_observations = warehouse.observe() if warehouse.outcome == "running" else None
             next_actions = None
             if self.algorithm == "sarsa" and next_observations is not None:
@@ -348,7 +352,7 @@ class FleetRun:
             **warehouse.summary(), "reward": round(reward, 3),
             "breakdown": {term: round(value, 3) for term, value in totals.items()},
             "energy": round(energy, 2), "episode": episode, "epsilon": round(epsilon, 3) if epsilon is not None else None,
-        }, frames
+        }
 
     def _select_actions(self, observations, epsilon, random_source, sampled):
         return tuple(
@@ -382,13 +386,17 @@ class FleetRun:
         return {"episodes": batch, "frames": frames, "complete": len(self.history) == self.total}
 
     def replay(self, case=None, *, trace=True, sample=None):
+        result, frames = collect_episode(self.evaluation_steps(case, trace=trace, sample=sample), trace)
+        return {"result": result, "frames": frames}
+
+    def evaluation_steps(self, case=None, *, trace=True, sample=None):
         if case is None:
             case = self.cases[0]
         if case not in self.cases:
             raise ValueError("Choose a scenario from the run's evaluation panel.")
         random_source = None if sample is None else Random(self.seed ^ (0xF202 + 97 * self.cases.index(case) + sample))
-        result, frames = self._episode(case, learn=False, trace=trace, random_source=random_source)
-        return {"result": self.compare(case, result), "frames": frames}
+        result = yield from self._episode_steps(case, learn=False, trace=trace, random_source=random_source)
+        return self.compare(case, result)
 
     def compare(self, case, result):
         result["optimal_steps"] = len(fleet_route(*case))

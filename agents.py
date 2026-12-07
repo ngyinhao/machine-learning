@@ -1,12 +1,75 @@
 from collections import defaultdict, deque
 from copy import deepcopy
 from dataclasses import dataclass
-from math import exp
+from math import exp, isfinite
 from operator import mul
 from random import Random
 
 
 FLEET_ACTION_PRIOR = (2.4, -1.5, -0.8, 0.0, 0.0, 0.0, 0.0)
+
+
+def collect_episode(steps, trace):
+    frames = [] if trace else None
+    while True:
+        try:
+            frame = next(steps)
+        except StopIteration as completed:
+            return completed.value, frames
+        if trace:
+            frames.append(frame)
+
+
+def policy_snapshot(agent):
+    if isinstance(agent, TabularTD):
+        return {"values": list(agent.values.items())}
+    if isinstance(agent, DQN):
+        return {layer: getattr(agent.network, layer) for layer in ("inputs", "hidden", "output")}
+    if isinstance(agent, SoftmaxPolicy):
+        return {"preferences": list(agent.preferences.items())}
+    if isinstance(agent, FleetPPO):
+        return {"actors": agent.actors}
+    raise ValueError("This learner does not support saved evaluation.")
+
+
+def restore_policy(agent, snapshot):
+    def vector(values, size):
+        if not isinstance(values, list) or len(values) != size or any(
+            type(value) not in (int, float) or not -1e100 <= value <= 1e100 or not isfinite(value)
+            for value in values
+        ):
+            raise ValueError("The saved policy contains invalid weights.")
+        return values.copy()
+
+    def state_key(value, depth=0):
+        if isinstance(value, list) and depth < 4 and len(value) <= 16:
+            return tuple(state_key(part, depth + 1) for part in value)
+        if value is None or type(value) in (int, bool, str):
+            return value
+        raise ValueError("The saved policy contains an invalid state.")
+
+    if not isinstance(snapshot, dict):
+        raise ValueError("The saved policy is invalid.")
+    if isinstance(agent, (TabularTD, SoftmaxPolicy)):
+        field = "values" if isinstance(agent, TabularTD) else "preferences"
+        entries = snapshot.get(field)
+        if not isinstance(entries, list):
+            raise ValueError("The saved policy table is invalid.")
+        table = getattr(agent, field)
+        table.clear()
+        for entry in entries:
+            if not isinstance(entry, list) or len(entry) != 2 or not isinstance(entry[0], list):
+                raise ValueError("The saved policy table is invalid.")
+            table[state_key(entry[0])] = vector(entry[1], len(agent.initial))
+        return
+    target = agent.network if isinstance(agent, DQN) else agent
+    fields = ("inputs", "hidden", "output") if isinstance(agent, DQN) else ("actors",)
+    for field in fields:
+        rows = snapshot.get(field)
+        expected = getattr(target, field)
+        if not isinstance(rows, list) or len(rows) != len(expected):
+            raise ValueError("The saved policy has an incompatible network.")
+        setattr(target, field, [vector(row, len(template)) for row, template in zip(rows, expected)])
 
 
 class Agent:
