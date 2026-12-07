@@ -13,7 +13,6 @@ const tuningBaselines = new Map();
 const selectedAlgorithms = new Map();
 const map = byId("map");
 const mapContext = map.getContext("2d");
-const floorLayers = new Map();
 const previewFrames = new WeakSet();
 const chart = byId("chart");
 const curvePanel = byId("curve-panel");
@@ -27,12 +26,6 @@ const scrub = byId("scrub");
 const play = byId("play");
 const eventReadout = document.querySelector(".event-readout");
 const motion = matchMedia("(prefers-reduced-motion: reduce)");
-const mapSize = 500;
-const cellSize = 44;
-const mapInset = 30;
-const mapLime = "#e5f787";
-const mapOrange = "#ffac73";
-const mapBlue = "#a1dbf2";
 const feedbackDuration = 440;
 const history = [];
 const averages = [];
@@ -94,7 +87,6 @@ const episodeGrid = new EpisodeGrid({
   }),
   motion,
 });
-const gridHeadings = new WeakMap();
 const emptyChartMessages = {
   Ready: ["No episodes yet", "Start training to see the return from each completed episode."],
   Training: ["Waiting for the first episode", "The plot appears as soon as the first results arrive."],
@@ -117,7 +109,6 @@ let trainingTimer;
 let trace = [];
 let cumulativeRewards = [];
 let traceMode = "episode";
-let headings = {};
 let queuedTrace = null;
 let latestTrace = null;
 let following = false;
@@ -573,302 +564,18 @@ function renderTuningResults() {
   }
 }
 
-function cellCenter(point) {
-  return point.map((coordinate) => mapInset + (coordinate + 0.5) * cellSize);
-}
-
-function floorLayerFor(layout) {
-  if (floorLayers.has(layout)) return floorLayers.get(layout);
-  const { cells: floor } = floorPlan(layout);
-  const floorLayer = document.createElement("canvas");
-  floorLayer.width = floorLayer.height = map.width;
-  const scale = floorLayer.width / mapSize;
-  const context = floorLayer.getContext("2d");
-  context.setTransform(scale, 0, 0, scale, 0, 0);
-  context.fillStyle = "#19241f";
-  context.fillRect(0, 0, mapSize, mapSize);
-  context.font = "650 11px ui-monospace, monospace";
-  context.textAlign = "center";
-  context.textBaseline = "middle";
-  context.fillStyle = "#b0c2b3";
-  for (const row of floor.keys()) {
-    const [horizontal, vertical] = cellCenter([row, row]);
-    context.fillText(String.fromCharCode(65 + row), horizontal, 16);
-    context.fillText(String(row + 1).padStart(2, "0"), 15, vertical);
-  }
-  for (const [row, cells] of floor.entries()) {
-    for (const [column, marker] of [...cells].entries()) {
-      const left = mapInset + column * cellSize;
-      const top = mapInset + row * cellSize;
-      const wall = marker === "#" && (row === 0 || row === floor.length - 1 || column === 0 || column === cells.length - 1);
-      context.fillStyle = wall ? "#23312a" : layout === "original" && row === 5 ? "#34453b" : "#2b3a32";
-      context.fillRect(left + 0.5, top + 0.5, cellSize - 1, cellSize - 1);
-      if (wall) {
-        context.strokeStyle = "#3b4c41";
-        context.beginPath();
-        for (const offset of [0, 10, 20]) {
-          context.moveTo(left + 8 + offset, top + 32);
-          context.lineTo(left + 16 + offset, top + 12);
-        }
-        context.stroke();
-      } else if (marker === "#") {
-        context.fillStyle = "#1e2b24";
-        context.fillRect(left + 5, top + 8, 36, 34);
-        context.fillStyle = "#6f8575";
-        context.fillRect(left + 4, top + 5, 36, 33);
-        for (const offset of [9, 24]) {
-          context.fillStyle = "#43584c";
-          context.fillRect(left + 8, top + offset, 28, 10);
-          context.fillStyle = "#97a68a";
-          context.fillRect(left + 10, top + offset + 2, 9, 6);
-          context.fillRect(left + 21, top + offset + 2, 12, 6);
-        }
-      }
-      if (marker === "S" || marker === "D") {
-        const dock = marker === "D";
-        context.fillStyle = dock ? "#46573a" : "#3c5145";
-        context.fillRect(left + 3, top + 3, cellSize - 6, cellSize - 6);
-        context.strokeStyle = dock ? "#b5cc78" : "#88a398";
-        context.lineWidth = 2;
-        context.strokeRect(left + 3, top + 3, cellSize - 6, cellSize - 6);
-        context.fillStyle = dock ? mapLime : "#d4e3d8";
-        context.font = "650 9px ui-monospace, monospace";
-        context.fillText(dock ? "DOCK" : "START", left + cellSize / 2, top + 37);
-      }
-    }
-  }
-  context.strokeStyle = "#5c7061";
-  context.lineWidth = 1;
-  context.strokeRect(mapInset - 0.5, mapInset - 0.5, cellSize * floor[0].length + 1, cellSize * floor.length + 1);
-  floorLayers.set(layout, floorLayer);
-  return floorLayer;
-}
-
 function floorPlan(layout) {
-  return layout === "fulfillment" ? world.fulfillment.floor : world.floor_plans[layout ?? "original"];
-}
-
-function usesPhaseMap(frame) {
-  return (frame.layout != null && frame.layout !== "original") || frame.order || frame.charge != null || frame.fleet;
-}
-
-function traceHeadings(frames, vehicle) {
-  let angle = 0;
-  return frames.map((frame, index) => {
-    const before = frames[index - 1]?.[vehicle];
-    const after = frame[vehicle];
-    if (before && after && (before[0] !== after[0] || before[1] !== after[1])) {
-      angle = Math.atan2(after[1] - before[1], after[0] - before[0]);
-    }
-    return angle;
-  });
-}
-
-function vehicleHeadings(frames) {
-  return Object.fromEntries(
-    ["robot", "scripted_robot", "second_robot"].filter((vehicle) => frames[0][vehicle])
-      .map((vehicle) => [vehicle, traceHeadings(frames, vehicle)]),
-  );
-}
-
-function vehiclePose(frames, targetTick, fraction, vehicle, headings) {
-  const previousTick = Math.max(0, targetTick - 1);
-  const destination = frames[targetTick][vehicle];
-  const origin = frames[previousTick][vehicle] || destination;
-  const position = cellCenter(destination.map((coordinate, axis) => origin[axis] + (coordinate - origin[axis]) * fraction));
-  const turn = headings[targetTick] - headings[previousTick];
-  const angle = headings[previousTick] + Math.atan2(Math.sin(turn), Math.cos(turn)) * fraction;
-  return { position, angle };
-}
-
-function drawRobot(context, pose, carryingParcel, arrived, color = mapLime) {
-  context.save();
-  context.translate(...pose.position);
-  context.rotate(pose.angle);
-  context.fillStyle = "#131f18";
-  context.beginPath();
-  context.roundRect(-14, -12, 29, 26, 6);
-  context.fill();
-  context.fillStyle = color;
-  context.beginPath();
-  context.roundRect(-12, -10, 25, 20, [4, 7, 7, 4]);
-  context.fill();
-  context.fillStyle = "#3b512e";
-  context.fillRect(8, -5, 2, 10);
-  if (arrived) {
-    context.rotate(-pose.angle);
-    context.beginPath();
-    context.moveTo(-6, 0);
-    context.lineTo(-2, 4);
-    context.lineTo(4, -4);
-    context.strokeStyle = "#3b512e";
-    context.lineWidth = 2;
-    context.stroke();
-  } else if (carryingParcel) {
-    context.fillStyle = "#536b3a";
-    context.fillRect(-8, -5, 11, 10);
-    context.fillStyle = "#bfce71";
-    context.fillRect(-4, -5, 2, 10);
-  }
-  context.restore();
+  return warehouseMap.floorPlan(layout);
 }
 
 function paintMap(targetTick, fraction = 1, feedbackProgress = 1) {
-  if (!world || !trace.length) return;
-  if (!usesPhaseMap(trace[0])) {
-    warehouseMap.draw(mapContext, trace, targetTick - 1 + fraction, traceMode, false, feedbackProgress);
-    return;
-  }
-  const scale = map.width / mapSize;
-  mapContext.save();
-  mapContext.setTransform(scale, 0, 0, scale, 0, 0);
-  paintTrace(mapContext, trace, headings, targetTick, fraction, feedbackProgress, traceMode);
-  mapContext.restore();
+  if (!warehouseMap || !trace.length) return;
+  const routeMode = traceMode === "preview" && !previewFrames.has(trace) ? "episode" : traceMode;
+  warehouseMap.draw(mapContext, trace, targetTick - 1 + fraction, routeMode, false, feedbackProgress);
 }
 
 function paintGridTrace(context, frames, position) {
-  if (!usesPhaseMap(frames[0])) {
-    warehouseMap.draw(context, frames, position, "episode", true);
-    return;
-  }
-  if (!gridHeadings.has(frames)) {
-    gridHeadings.set(frames, vehicleHeadings(frames));
-  }
-  const headings = gridHeadings.get(frames);
-  const scale = context.canvas.width / mapSize;
-  context.save();
-  context.setTransform(scale, 0, 0, scale, 0, 0);
-  const targetTick = Math.ceil(position);
-  const fraction = position % 1 || 1;
-  paintTrace(context, frames, headings, targetTick, fraction);
-  context.restore();
-}
-
-function drawStation(context, point, label, fill, accent) {
-  const [horizontal, vertical] = cellCenter(point);
-  context.fillStyle = fill;
-  context.fillRect(horizontal - 19, vertical - 19, 38, 38);
-  context.fillStyle = context.strokeStyle = accent;
-  context.lineWidth = 1.5;
-  context.strokeRect(horizontal - 19, vertical - 19, 38, 38);
-  context.font = "650 8px ui-monospace, monospace";
-  context.textAlign = "center";
-  context.textBaseline = "middle";
-  context.fillText(label, horizontal, vertical + 15);
-}
-
-function paintTrace(context, frames, directions, targetTick, fraction, feedbackProgress = 1, mode = "episode") {
-  const frame = frames[fraction === 1 ? targetTick : Math.max(0, targetTick - 1)];
-  const floor = floorPlan(frame.layout);
-  const robot = vehiclePose(frames, targetTick, fraction, "robot", directions.robot);
-  context.drawImage(floorLayerFor(frame.layout), 0, 0, mapSize, mapSize);
-  context.lineCap = "round";
-  context.lineJoin = "round";
-  if (frame.charge != null) {
-    drawStation(context, floor.charger, "CHARGE", "#354f50", "#b8e4e6");
-  }
-  if (frame.pack_tick !== undefined) {
-    drawStation(context, floor.packing_station, "PACK", "#574631", "#ffcc98");
-    drawStation(context, floor.dock, "STAGE", "#46573a", mapLime);
-  }
-  if (frame.order) {
-    for (const [item, [bay, point]] of Object.entries(floor.pick_bays)) {
-      const highlighted = item === frame.order;
-      drawStation(context, point, `PICK ${bay}`, highlighted ? "#46573a" : "#3c5145", highlighted ? mapLime : "#b0c2b3");
-    }
-  }
-  if (frame.scripted_robot) {
-    drawStation(context, world.shared_aisles.parking, "PARK", "#2c4652", mapBlue);
-    drawStation(context, world.shared_aisles.replenishment_bay, "REFILL", "#2c4652", mapBlue);
-  }
-  if (frame.fleet) {
-    world.fleet.chargers.forEach((point, index) =>
-      drawStation(context, point, `CHARGE ${index + 1}`, "#354f50", "#b8e4e6"));
-    const service = frame.shift?.service_left;
-    drawStation(context, floor.packing_station, service ? `PACK ${service}` : "PACK", "#574631", "#ffcc98");
-    drawStation(context, floor.dock, "STAGE", "#46573a", mapLime);
-    if (frame.shift) {
-      world.fulfillment.queue_bays.forEach((point, index) =>
-        drawStation(context, point, `WAIT ${index + 1}`, "#333951", "#c4c9fc"));
-    }
-    for (const [item, [bay, point]] of Object.entries(floor.pick_bays)) {
-      const color = frame.shift ? "#b0c2b3" : item === frame.fleet[0].order ? mapLime : mapBlue;
-      drawStation(context, point, `PICK ${bay}`, "#3c5145", color);
-    }
-  }
-  if (previewFrames.has(frames) || (mode === "reference" && !frame.fleet)) {
-    context.beginPath();
-    context.moveTo(...robot.position);
-    for (let index = targetTick; index < frames.length; index += 1) context.lineTo(...cellCenter(frames[index].robot));
-    context.setLineDash([3, 6]);
-    context.strokeStyle = "#a0b26e";
-    context.lineWidth = 2;
-    context.stroke();
-    context.setLineDash([]);
-  }
-  if (targetTick && !frame.fleet) {
-    context.beginPath();
-    context.moveTo(...cellCenter(frames[0].robot));
-    for (let index = 1; index < targetTick; index += 1) context.lineTo(...cellCenter(frames[index].robot));
-    context.lineTo(...robot.position);
-    context.strokeStyle = "#afc56a";
-    context.lineWidth = 3;
-    context.stroke();
-  }
-  const arrived = completed(frame) || frame.tick === frame.delivery_tick;
-  const failed = frame.outcome === "depleted";
-  const [horizontal, vertical] = robot.position;
-  if (arrived || failed || frame.blocked || frame.primary_denied) {
-    const color = failed ? "#ff8c7c" : arrived ? mapLime : mapOrange;
-    context.strokeStyle = color;
-    context.lineWidth = 1.5;
-    context.beginPath();
-    context.roundRect(horizontal - 19, vertical - 17, 38, 34, 7);
-    context.stroke();
-    if (feedbackProgress < 1) {
-      const radius = 19 + 23 * (1 - (1 - feedbackProgress) ** 3);
-      context.globalAlpha = 0.85 * (1 - feedbackProgress);
-      context.beginPath();
-      context.arc(horizontal, vertical, radius, 0, Math.PI * 2);
-      context.stroke();
-      context.globalAlpha = 1;
-    }
-  }
-  if (frame.scripted_robot) {
-    const scripted = vehiclePose(frames, targetTick, fraction, "scripted_robot", directions.scripted_robot);
-    drawRobot(context, scripted, !frame.replenished, frame.script_parked, mapBlue);
-    if (frame.scripted_denied) {
-      const [column, row] = scripted.position;
-      context.strokeStyle = mapOrange;
-      context.lineWidth = 1.5;
-      context.beginPath();
-      context.roundRect(column - 19, row - 17, 38, 34, 7);
-      context.stroke();
-    }
-  }
-  if (frame.fleet) {
-    paintFleetRobots(context, frames, directions, targetTick, fraction, frame);
-  } else {
-    drawRobot(context, robot, frame.order ? frame.cargo != null : frame.delivery_tick == null, arrived);
-  }
-}
-
-function paintFleetRobots(context, frames, directions, targetTick, fraction, frame) {
-  frame.fleet.forEach((robot, index) => {
-    if (!frames[targetTick].fleet[index].present) return;
-    const vehicle = index ? "second_robot" : "robot";
-    const color = index ? mapBlue : mapLime;
-    const pose = vehiclePose(frames, targetTick, fraction, vehicle, directions[vehicle]);
-    drawRobot(context, pose, robot.cargo != null, robot.outcome === "delivered", color);
-    if (robot.denied) {
-      const [horizontal, vertical] = pose.position;
-      context.strokeStyle = mapOrange;
-      context.lineWidth = 1.5;
-      context.beginPath();
-      context.roundRect(horizontal - 19, vertical - 17, 38, 34, 7);
-      context.stroke();
-    }
-  });
+  warehouseMap.draw(context, frames, position, "episode", true);
 }
 
 function paintChart() {
@@ -1148,7 +855,8 @@ function describeTick() {
   const packing = frame.pack_tick === undefined ? "" :
     ` Packing station at ${location(floor.packing_station)}. Outbound staging at ${location(floor.dock)}.`;
   const robots = frame.fleet ? describeFleet(frame, location) : `Robot at ${location(frame.robot)}.`;
-  const cargo = usesPhaseMap(frame) ? "" : frame.delivery_tick == null ? " Carrying the parcel." : " Parcel at the dock.";
+  const cargo = frame.order || frame.charge != null || frame.fleet ? ""
+    : frame.delivery_tick == null ? " Carrying the parcel." : " Parcel at the dock.";
   map.setAttribute("aria-label", `${floor.name} floor. Tick ${frame.tick}. ${robots}${scripted}${order}${battery}${packing}${cargo} ${events.map(([label]) => label).join(". ")}.`);
 }
 
@@ -1207,7 +915,6 @@ function setTrace(frames, label, autoplay, duration = 270, mode = "episode", res
     return reward;
   });
   traceMode = mode;
-  if (usesPhaseMap(frames[0])) headings = vehicleHeadings(frames);
   tick = 0;
   stepProgress = 0;
   traceDuration = duration;
@@ -1215,10 +922,16 @@ function setTrace(frames, label, autoplay, duration = 270, mode = "episode", res
   scrub.disabled = frames.length < 2;
   play.disabled = frames.length < 2;
   byId("trace-title").textContent = label;
-  byId("map-key-return").hidden = mode === "reference" || !frames.some((frame) => frame.delivery_tick != null && frame.tick > frame.delivery_tick);
-  byId("map-key-outbound").hidden = mode === "reference";
-  byId("map-key-reference").hidden = mode !== "reference" || Boolean(frames[0].fleet);
-  byId("map-key-preview").hidden = mode !== "preview" || (usesPhaseMap(frames[0]) && !previewFrames.has(frames));
+  const firstFrame = frames[0];
+  const fleet = Boolean(firstFrame.fleet);
+  byId("map-key-parcel").hidden = fleet || Boolean(firstFrame.order);
+  byId("map-key-home").hidden = fleet || firstFrame.charge != null;
+  byId("map-key-dock-label").textContent = fleet || firstFrame.pack_tick !== undefined ? "Outbound staging" : "Delivery dock";
+  byId("map-key-return").hidden = fleet || mode === "reference" || !frames.some((frame) =>
+    frame.delivery_tick != null && frame.tick > frame.delivery_tick);
+  byId("map-key-outbound").hidden = fleet || mode === "reference";
+  byId("map-key-reference").hidden = fleet || mode !== "reference";
+  byId("map-key-preview").hidden = fleet || mode !== "preview" || !previewFrames.has(frames);
   describeTick();
   paintMap(0);
   if (autoplay) startPlayback();
@@ -1906,9 +1619,7 @@ byId("run-name").addEventListener("keydown", (event) => {
 new ResizeObserver(paintChart).observe(chart);
 curvePanel.addEventListener("toggle", paintChart);
 new ResizeObserver(() => {
-  const previousWidth = map.width;
   warehouseMap?.resize(map);
-  if (previousWidth !== map.width) floorLayers.clear();
   paintCurrentMap();
 }).observe(map);
 
