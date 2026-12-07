@@ -10,7 +10,7 @@ The testing roadmap runs from V0 through V7. Keep earlier versions selectable so
 
 | Version | Features introduced | What to verify before advancing |
 | --- | --- | --- |
-| V0 · Navigation control | Use the original 10 × 10 grid. One robot delivers a parcel and returns home on the static floor. | Compare the round trip with the fixed-floor route reference. Historical one-way and patrol runs use earlier simulator revisions. |
+| V0 · Navigation control | Use the original 10 × 10 grid. One loaded robot delivers its parcel to the dock on the static floor. | Compare the one-way delivery with the fixed-floor route reference. Historical round-trip and patrol runs use earlier simulator revisions. |
 | V1 · Pick from stocked racks | Add two rack-side pick bays with item stock and an assigned order. The robot starts empty and must collect the correct item before delivering it. | An empty or incorrect tote earns no delivery credit. Only the correct pick removes one stock unit, and only the first valid delivery completes the order. |
 | V2 · Charging bay | Put a charging dock at the start. Add battery charge that drops during travel and recovers while waiting at the dock. | Include a full-charge case and a low-charge case where waiting to charge makes the route possible. Check the feasibility of each reset and log charging time and depletion. |
 | V3 · Pack and stage | Add a staffed packing station. After the item is packed into a shipping carton, the robot moves the carton to outbound staging at the former delivery dock. | Staging completes the order only after packing. Check the sequence and log time spent travelling and packing. |

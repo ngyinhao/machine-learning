@@ -111,7 +111,7 @@ From V2 onward, use a battery capacity of **50 synthetic energy units per AMR**.
 | **State** | Track each robot’s position, assigned order, load, charge, service progress, and nearby robot occupancy. |
 | **Action** | Each robot acts once per tick. Apply the V5 resolver with the second robot taking the former scripted robot’s priority. A robot leaves the shared floor after staging its order. |
 | **Reward** | Give the team credit for each staged order. Sum configured operating costs across active robots. |
-| **Policy** | Compare independent and centralized-critic training with local action selection during evaluation. Use a joint routing reference and track both order completion and stalls. |
+| **Policy** | Compare independently trained local policies with local action selection during evaluation. Use a joint routing reference and track both order completion and stalls. A centralized-critic comparison remains future work. |
 
 ## V7 Continuous fulfillment
 

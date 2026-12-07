@@ -1,5 +1,7 @@
 # Warehouse RL Lab Report Evidence
 
+> Historical evidence: these files were captured before the December 7, 2026 foundation-alignment cutover. They use the previous V0 round trip and phase-specific battery capacities, so they document the earlier simulator rather than validating the current one-way V0 and 50-unit V2–V7 configuration.
+
 These files were collected for the [Warehouse RL Lab research report](../Warehouse_RL_Lab_Report.md). The dated folders contain website training exports, browser replay notes, and controlled follow-up experiments run against the packaged simulator.
 
 ## 1 December 2026
