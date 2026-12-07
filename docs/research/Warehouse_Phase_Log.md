@@ -1,5 +1,7 @@
 # Warehouse environment implementation log
 
+> **Status: archived implementation and verification log.** The approvals, metrics, and checks below apply to the recorded versions and dates. Repeat affected checks under a frozen new study before describing a current release as verified.
+
 This log covers testing and review for V0 through V7. Manual review is the gate between phases. Each handoff records the scenario, verification results and manual checks. Continue when the reviewer approves the current phase. [Site-based simulation is a future possibility](Warehouse_Environment_Roadmap.md#future-possibility).
 
 | Phase | Deliverable | Manual check | Review status |

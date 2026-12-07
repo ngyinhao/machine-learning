@@ -4,11 +4,25 @@ A research project on how reinforcement learning helps warehouse robots fulfill 
 
 ## Documentation
 
-- **Research report** — [Markdown source](report/Warehouse_RL_Lab_Report.md), [study evidence](report/evidence/README.md), and [previous Word export](report/Warehouse_RL_Lab_Report_Pandoc.docx).
+- **Research report** — [archived December 2026 Markdown report](report/Warehouse_RL_Lab_Report.md), [study evidence registry](report/evidence/README.md), and [previous Word export](report/Warehouse_RL_Lab_Report_Pandoc.docx).
 - **Product and dashboard** — [product brief](PRODUCT.md) and [dashboard design](DESIGN.md).
-- **Research and experiments** — [project ideas](research/Reinforcement_Learning_Project_Ideas.md), [warehouse environment and experiment plan](research/Warehouse_Environment_Design.md), [reward-design research](research/Warehouse_Reward_Design_Research.md), [algorithm comparison](research/Warehouse_Algorithm_Comparison.md), and [learner tuning record](research/Warehouse_Algorithm_Comparison.md#learner-tuning-record).
+- **Research and experiments** — [research-record status](research/README.md), [project ideas](research/Reinforcement_Learning_Project_Ideas.md), [warehouse environment and experiment plan](research/Warehouse_Environment_Design.md), [reward-design research](research/Warehouse_Reward_Design_Research.md), [algorithm comparison](research/Warehouse_Algorithm_Comparison.md), and [learner tuning record](research/Warehouse_Algorithm_Comparison.md#learner-tuning-record).
 - **Warehouse expansion** — [project foundation](research/Warehouse_RL_Foundation.md), [environment and training roadmap](research/Warehouse_Environment_Roadmap.md), and [phase implementation, results and review checks](research/Warehouse_Phase_Log.md).
 - **Dashboard verification** — [episode grid timing check](research/Episode_Grid_Timing.md).
+
+## Evidence and report lifecycle
+
+The December 2026 report and its evidence folders are an **archived pilot study**. They explain and preserve the results for the simulator releases recorded in their provenance notes. They do not prove the behavior of a later dashboard, a later simulator configuration, or a future rerun.
+
+For a new report:
+
+1. Create a new dated folder under `docs/report/evidence/` using the [study protocol template](report/evidence/STUDY_PROTOCOL_TEMPLATE.md) and [manifest template](report/evidence/STUDY_MANIFEST_TEMPLATE.json).
+2. Freeze the source commit, build, environment rules, reward weights, learner settings, seeds, and evaluation cases before collecting results. Store configurations in the new evidence folder; browser-local saved configurations are not sufficient evidence.
+3. Save raw training exports, frozen-policy evaluations, workflow checks, and the commands that generated them. Generate figures and tables from those raw files.
+4. Record local and hosted smoke-check results and, when the hosted dashboard is used, the deployed Site source commit, release/version, URL, and verification time.
+5. Use only that new evidence folder for the new report's results, figures, tables, and conclusions. Prior evidence may appear only as explicitly labelled historical or pilot context.
+
+Before publishing, complete [the report evidence checklist](report/evidence/REPORT_EVIDENCE_CHECKLIST.md). A current-behavior claim without a matching frozen manifest and raw evidence is incomplete.
 
 ## Export the report
 

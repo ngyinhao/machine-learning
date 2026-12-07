@@ -1,5 +1,7 @@
 # Warehouse reward-design theory
 
+> **Status: archived theory and pilot record.** Use these reward-design notes to form hypotheses and candidate tests. Do not use its recorded outcomes as evidence for a later dashboard or simulator release without a new matched run.
+
 Verified 2026-11-12; scope: up/down/left/right/wait.
 
 Separate three reward roles. Sparse success reward records task completion. Task costs price elapsed time, energy, or collisions. Adding safety/energy task rewards intentionally changes the objective relative to success alone; an unchanged optimal policy in one instance does not establish a general invariance guarantee. Optional shaping supplies guidance after the base objective is fixed. These are design recommendations informed by constrained RL's distinction between rewards and auxiliary costs, and reward-specification research. [3,4]
