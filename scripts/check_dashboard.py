@@ -13,6 +13,10 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 ALGORITHMS = ["q_learning", "sarsa", "dqn", "reinforce", "actor_critic", "ppo"]
 
 
+class HostedAssetHandler(SimpleHTTPRequestHandler):
+    extensions_map = {**SimpleHTTPRequestHandler.extensions_map, ".mjs": "text/javascript"}
+
+
 def open_details(page, selector):
     details = page.locator(selector)
     if details.get_attribute("open") is None:
@@ -344,38 +348,45 @@ def check_stocked_racks(page):
 
     choose_setting(page, "environment", "navigation")
     expect(page.locator("#mission")).to_have_count(0)
-    expect(page.locator("#environment-note")).to_have_text("Deliver the parcel to the dock and return home within 100 ticks.")
+    expect(page.locator("#environment-note")).to_have_text("Deliver the loaded parcel to the dock within 100 ticks.")
 
 
 def check_charging_dock(page):
     choose_setting(page, "environment", "charging_dock")
-    expect(page.get_by_label("Training start", exact=True)).to_have_count(0)
+    page.locator("#configure").click()
+    expect(page.locator("#battery-protocol")).to_have_value("full")
+    expect(page.locator("#warm-start")).to_have_value("scratch")
+    page.locator("#close-config").click()
     preview_warehouse(page)
+    expect(page.locator("#trace-limit")).to_have_text("0 / 14")
+    expect(page.locator("#battery-status")).to_have_text("Battery 50 / 50 units (100%) · Charging ticks 0")
+    choose_setting(page, "battery-protocol", "low")
     expect(page.locator("#trace-limit")).to_have_text("0 / 16")
-    expect(page.locator("#battery-status")).to_have_text("Battery 12 / 14 · Charging ticks 0")
+    expect(page.locator("#battery-status")).to_have_text("Battery 12 / 50 units (24%) · Charging ticks 0")
     page.locator("#scrub").fill("2")
     expect(page.locator("#event .event-chip")).to_have_text(["Wait", "Charged +1"])
-    expect(page.locator("#battery-status")).to_have_text("Battery 14 / 14 · Charging ticks 2")
+    expect(page.locator("#battery-status")).to_have_text("Battery 14 / 50 units (28%) · Charging ticks 2")
     expect(page.locator('[data-term="Delivery"]')).to_have_text("0")
     page.locator("#scrub").fill("16")
-    expect(page.locator("#battery-status")).to_have_text("Battery 0.8 / 14 · Charging ticks 2")
+    expect(page.locator("#battery-status")).to_have_text("Battery 0.8 / 50 units (2%) · Charging ticks 2")
     expect(page.locator("#event")).to_contain_text("Delivered")
-    page.locator("#charge-preview").select_option("full")
+    choose_setting(page, "battery-protocol", "full")
     expect(page.locator("#trace-limit")).to_have_text("0 / 14")
     page.locator("#scrub").fill("1")
-    expect(page.locator("#battery-status")).to_have_text("Battery 13 / 14 · Charging ticks 0")
+    expect(page.locator("#battery-status")).to_have_text("Battery 49 / 50 units (98%) · Charging ticks 0")
+    choose_setting(page, "warm-start", "warm")
 
     page.locator("#start").click()
     expect(page.locator("#status")).to_have_text("Complete")
     expect(page.locator("#progress")).to_have_attribute("value", "13")
     check_policy_replay(page)
-    expect(page.locator("#policy-evaluation")).to_contain_text("4 across orders and starting charges")
+    expect(page.locator("#policy-evaluation")).to_contain_text("2 across orders with full-charge starts")
     expect(page.locator("#policy-evaluation")).to_contain_text("Battery depletions")
     page.locator("#reference").click()
-    expect(page.locator("#trace-limit")).to_have_text("0 / 16")
+    expect(page.locator("#trace-limit")).to_have_text("0 / 14")
     records = exported_episodes(page)
     assert len(records) == 13
-    assert {record["battery_case"] for record in records} == {"low", "full"}
+    assert {record["battery_case"] for record in records} == {"full"}
     assert {record["pretraining_episodes"] for record in records} == {"12"}
     assert {record["target_episodes"] for record in records} == {"13"}
     assert all(record["end_charge"] and record["charge_ticks"] for record in records)
@@ -383,9 +394,8 @@ def check_charging_dock(page):
 
 def check_pack_and_stage(page):
     choose_setting(page, "environment", "pack_and_stage")
-    expect(page.get_by_label("Training start", exact=True)).to_have_count(0)
     preview_warehouse(page)
-    expect(page.locator("#battery-status")).to_have_text("Battery 16 / 16 · Charging ticks 0")
+    expect(page.locator("#battery-status")).to_have_text("Battery 50 / 50 units (100%) · Charging ticks 0")
     expect(page.locator("#trace-limit")).to_have_text("0 / 17")
     expect(page.locator("#map")).to_have_attribute(
         "aria-label", re.compile(r"Packing station at column H, row 6\. Outbound staging at column I, row 6\."),
@@ -400,20 +410,22 @@ def check_pack_and_stage(page):
     page.locator("#scrub").fill("17")
     expect(page.locator("#event")).to_contain_text("Staged for shipment")
     expect(page.locator('[data-term="Delivery"]')).to_have_text("+100")
-    page.locator("#charge-preview").select_option("low")
-    expect(page.locator("#trace-limit")).to_have_text("0 / 19")
+    choose_setting(page, "battery-protocol", "low")
+    expect(page.locator("#trace-limit")).to_have_text("0 / 21")
+    choose_setting(page, "battery-protocol", "full")
+    choose_setting(page, "warm-start", "warm")
 
     page.locator("#start").click()
     expect(page.locator("#status")).to_have_text("Complete")
     expect(page.locator("#progress")).to_have_attribute("value", "13")
     check_policy_replay(page)
-    expect(page.locator("#policy-evaluation")).to_contain_text("4 across orders and starting charges")
+    expect(page.locator("#policy-evaluation")).to_contain_text("2 across orders with full-charge starts")
     page.locator("#reference").click()
-    expect(page.locator("#trace-limit")).to_have_text("0 / 19")
+    expect(page.locator("#trace-limit")).to_have_text("0 / 17")
     records = exported_episodes(page)
     assert {record["pretraining_episodes"] for record in records} == {"12"}
     assert {record["environment"] for record in records} == {"pack_and_stage"}
-    assert {record["initial_charge"] for record in records} == {"14", "16"}
+    assert {record["initial_charge"] for record in records} == {"50"}
     assert all("pack_tick" in record for record in records)
 
 
@@ -423,7 +435,7 @@ def check_multiple_layouts(page):
     preview_warehouse(page)
     page.locator("#preview-floor").select_option("parallel")
     expect(page.locator("#trace-title")).to_contain_text("Parallel aisles")
-    expect(page.locator("#trace-limit")).to_have_text("0 / 17")
+    expect(page.locator("#trace-limit")).to_have_text("0 / 16")
     page.locator("#preview-floor").select_option("cross_aisle")
     expect(page.locator("#trace-limit")).to_have_text("0 / 15")
     expect(page.locator("#map")).to_have_attribute(
@@ -522,11 +534,11 @@ def check_shared_aisles(page):
     open_details(page, "#trace-details")
     expect(page.locator("#aisle-status")).to_be_visible()
     check_policy_replay(page)
-    expect(page.locator("#policy-evaluation")).to_contain_text("8 across orders, starting charges, and release times")
+    expect(page.locator("#policy-evaluation")).to_contain_text("4 across orders, full-charge starts, and release times")
     expect(page.locator("#policy-evaluation")).to_contain_text("Replenishment AMR parked")
     page.locator("#reference").click()
-    expect(page.locator("#trace-limit")).to_have_text("0 / 19")
-    page.locator("#scrub").fill("19")
+    expect(page.locator("#trace-limit")).to_have_text("0 / 17")
+    page.locator("#scrub").fill("17")
     expect(page.locator("#event")).to_contain_text("Staged for shipment")
     expect(page.locator("#aisle-status")).to_contain_text("Parked")
     records = exported_episodes(page)
@@ -575,18 +587,18 @@ def check_two_learning_robots(page):
         assert bool(records[0]["epsilon"]) == (algorithm in ("q_learning", "sarsa", "dqn"))
         assert {record["second_order"] for record in records} == {"CARTON", "REFILL"}
         assert all(record["first_denials"] and record["second_waits"] for record in records)
-        choose_setting(page, "fleet-case", "4")
+        choose_setting(page, "fleet-case", "1")
         choose_setting(page, "fleet-policy-mode", "greedy")
         check_policy_replay(page)
-        expect(page.locator("#policy-evaluation")).to_contain_text("/8 trials")
+        expect(page.locator("#policy-evaluation")).to_contain_text("/2 trials")
         page.locator("#reference").click()
         expect(page.locator("#trace-title")).to_contain_text("Fastest joint route")
-        expect(page.locator("#trace-limit")).to_have_text("0 / 22")
+        expect(page.locator("#trace-limit")).to_have_text("0 / 21")
         expect(page.locator("#fleet-first-status")).to_contain_text("AMR 1 · REFILL")
         choose_setting(page, "fleet-policy-mode", "sampled")
         expect(page.locator("#reference")).to_be_hidden()
         check_policy_replay(page)
-        expect(page.locator("#policy-evaluation")).to_contain_text("/32 trials")
+        expect(page.locator("#policy-evaluation")).to_contain_text("/8 trials")
         assert exported_episodes(page) == records
     page.locator("#evaluate-tuning").click()
     expect(page.locator("#tuning-status")).to_contain_text("Baseline saved", timeout=15000)
@@ -719,7 +731,7 @@ def check_browser(url, channel, hosted=False):
                 expect(page.locator("#floor-heading")).to_have_text("Warehouse map")
                 expect(page.locator("#map")).to_be_in_viewport(ratio=1)
                 expect(page.locator("#play")).to_be_in_viewport(ratio=1)
-                expect(page.locator("#trace-limit")).to_have_text("0 / 14")
+                expect(page.locator("#trace-limit")).to_have_text("0 / 7")
                 floor = page.locator(".floor").bounding_box()
                 inspector = page.locator(".floor-inspector").bounding_box()
                 assert floor and inspector, "Expected the warehouse floor and transition inspector"
@@ -745,7 +757,7 @@ def check_browser(url, channel, hosted=False):
                 scrubber.press("Home")
                 expect(cumulative).to_have_text("0")
                 scrubber.press("End")
-                expect(page.locator("#event")).to_contain_text("Returned to base")
+                expect(page.locator("#event")).to_contain_text("Delivered")
                 expect(page.locator("#map")).to_have_attribute("aria-label", re.compile(r"Parcel at the dock"))
                 open_details(page, "#trace-details")
                 expect(page.locator("#reward-terms [data-term='Delivery']")).to_have_text("+100")
