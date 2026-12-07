@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="description" content="Explore the 3D warehouse and replay recorded reference routes or V7 trained policies.">
+  <title>Factory Studio | Warehouse RL Lab</title>
+  <link rel="stylesheet" href="factory.css">
+  <link rel="stylesheet" href="factory-floor.css">
+  <script src="factory-data.js" defer></script>
+  <script src="factory-policy-data.js" defer></script>
+  <script type="module" src="factory.js"></script>
+</head>
+<body class="floor-mode">
+  <main class="stage full-stage" id="stage" aria-label="Interactive warehouse replay">
+    <canvas id="scene" tabindex="0" role="img" aria-label="3D warehouse. Drag or use arrow keys to orbit, Shift and drag or Shift and arrows to pan, scroll or pinch to zoom, or press Home to fit the whole warehouse."></canvas>
+    <canvas id="sceneLabels" aria-hidden="true"></canvas>
+    <p id="sceneStatus" role="status" hidden></p>
+
+    <details class="floor-run" id="runPanel">
+      <summary>
+        <h1>Factory Studio <span class="run-context" id="runContext">V7 · Trained replay</span></h1>
+      </summary>
+      <div class="panel-body">
+        <label class="run-field" for="phase">Phase
+          <select id="phase"><option value="7">V7 · Continuous fulfillment</option></select>
+        </label>
+        <div class="run-fields">
+          <label class="run-field" for="scenario">Scenario
+            <select id="scenario"><option>Paced arrivals</option><option>Burst arrivals</option></select>
+          </label>
+          <label class="run-field" for="replaySource" id="sourceField">Replay
+            <select id="replaySource"><option value="policy">Trained policy</option><option value="reference">Reference</option></select>
+          </label>
+          <label class="run-field" for="policy" id="policyField">Policy
+            <select id="policy"><option value="ippo">IPPO</option><option value="mappo">MAPPO</option></select>
+          </label>
+        </div>
+        <p class="run-meta" id="policyMeta"></p>
+        <section class="shift-pulse" id="shift" aria-label="Current shift totals">
+          <dl><div><dd id="done"></dd><dt>Staged</dt></div><div><dd id="queue"></dd><dt>Queued</dt></div><div><dd id="backlog"></dd><dt>Backlog</dt></div></dl>
+        </section>
+        <details class="provenance">
+          <summary>About this replay</summary>
+          <p id="replayDescription"></p>
+        </details>
+        <nav class="floor-links" aria-label="Related views">
+          <a href="/" id="display-link">Factory Display</a>
+          <a href="/train/">Train</a>
+          <a href="/runs.html">Saved Runs</a>
+        </nav>
+      </div>
+    </details>
+
+    <div class="unit-labels" id="unitLabels">
+      <button id="pin0" class="pin" type="button" aria-label="Inspect AMR 01" aria-controls="floorInspector">01</button>
+      <button id="pin1" class="pin" type="button" aria-label="Inspect AMR 02" aria-controls="floorInspector">02</button>
+    </div>
+
+    <details class="floor-inspector" id="floorInspector">
+      <summary><span>Robot inspector</span><span id="unitTitle">AMR 01</span></summary>
+      <section class="inspector" aria-label="Selected delivery robot">
+        <div class="inspect-top"><p id="unitState" class="unit-state"></p><span id="unitCount" class="chip"></span></div>
+        <div id="units" class="units" aria-label="Select delivery robot"></div>
+        <dl class="details"><div><dt>Order</dt><dd id="order"></dd></div><div><dt>Cargo</dt><dd id="cargo"></dd></div><div><dt>Battery</dt><dd id="battery"></dd></div><div><dt>Action</dt><dd id="action"></dd></div></dl>
+        <h2>Order evidence</h2>
+        <p class="sub">Select an event to jump to its tick.</p>
+        <ol id="events"></ol>
+      </section>
+    </details>
+
+    <div class="floor-controls" id="floorControls">
+      <div class="transport" id="playbackControls" aria-label="Playback controls">
+        <button id="play" class="primary" type="button">Play</button>
+        <button id="restart" type="button" aria-label="Restart replay" title="Restart replay">↻</button>
+        <div class="seek"><label for="tick">Replay tick</label><input id="tick" type="range" min="0" max="80" value="0"></div>
+        <output id="readout" for="tick"></output>
+        <label class="sr" for="speed">Playback speed</label>
+        <select id="speed"><option value=".5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option></select>
+      </div>
+      <div class="camera" aria-label="View controls">
+        <div class="camera-tools" id="cameraTools">
+          <button id="orbit" type="button" aria-pressed="true">Orbit</button>
+          <button id="plan" type="button" aria-pressed="false">Top</button>
+          <button id="follow" type="button" aria-pressed="false">Follow</button>
+          <button id="zoomOut" type="button" aria-label="Zoom out">−</button>
+          <button id="zoomIn" type="button" aria-label="Zoom in">+</button>
+          <button id="resetCamera" type="button">Fit view</button>
+        </div>
+        <button id="togglePanels" type="button" aria-controls="runPanel unitLabels floorInspector playbackControls cameraTools floorOptions">Hide panels</button>
+      </div>
+      <div class="floor-options" id="floorOptions">
+        <span class="gestures">Drag to orbit · Scroll to zoom · Shift-drag to pan</span>
+        <label><input id="route" type="checkbox"> Route</label>
+      </div>
+    </div>
+  </main>
+</body>
+</html>

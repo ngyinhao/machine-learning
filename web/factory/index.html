@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="Play saved training runs and recorded warehouse demos in an interactive 3D factory.">
+<title>Factory Display · Warehouse RL Lab</title>
+<link rel="stylesheet" href="/factory/factory.css"><script src="/factory/factory-data.js" defer></script><script type="module" src="/factory/factory.js"></script>
+</head>
+<body>
+<header class="top"><a href="/" class="brand"><span class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>Warehouse RL Lab</a><nav class="lab" aria-label="Site navigation"><a href="/" aria-current="page">Factory Display</a><a href="/train/">Train</a><a href="/runs.html">Saved Runs</a></nav></header>
+<main>
+<section class="intro"><div><h1>Factory Display<span>.</span></h1><p class="lede" id="factory-lede">Watch warehouse robots take orders from shelf to shipping.</p></div><div class="intro-note"><strong id="factory-source">Reference demos</strong><small id="factory-source-note">Recorded planner and dispatcher routes</small></div></section>
+<div class="replay-library">
+  <label for="replay-run">Replay</label>
+  <select id="replay-run"><option value="">Reference demos</option></select>
+  <a class="floor-link" id="fullscreen-link" href="/factory/floor.html?source=reference">Fullscreen studio</a>
+  <p id="replay-library-status" role="status" hidden></p>
+</div>
+<div class="phasebar" aria-label="Warehouse phases" id="phases"></div>
+<div class="workspace">
+<section class="viewer" aria-labelledby="phaseTitle">
+<header class="view-head"><div><p class="eyebrow" id="phaseTag"></p><h2 id="phaseTitle"></h2></div><label class="scenario"><span>Scenario</span><select id="scenario"></select></label></header>
+<div id="stage" class="stage">
+<canvas id="scene" tabindex="0" role="img" aria-label="Interactive 3D cutaway warehouse. Drag or use arrows to orbit, use Shift with drag or arrows to pan, Shift and scroll or use plus and minus to zoom, or press Home to fit the warehouse."></canvas>
+<canvas id="sceneLabels" aria-hidden="true"></canvas>
+<p id="sceneStatus" role="status" hidden></p>
+<div class="stage-tag"><span></span> REPLAY VIEW</div>
+<div class="unit-labels"><button id="pin0" class="pin" type="button" aria-label="Select AMR 01">01</button><button id="pin1" class="pin" type="button" aria-label="Select AMR 02">02</button></div>
+<div class="camera" aria-label="Camera controls"><button id="orbit" type="button" aria-pressed="true">Orbit</button><button id="plan" type="button" aria-pressed="false">Top view</button><button id="follow" type="button" aria-pressed="false">Follow</button><button id="zoomOut" type="button" aria-label="Zoom out">−</button><button id="zoomIn" type="button" aria-label="Zoom in">+</button><button id="resetCamera" type="button">Fit view</button></div>
+</div>
+<div class="transport">
+<button id="play" class="primary" type="button">Play</button><button id="restart" type="button" aria-label="Restart replay" title="Restart">↻</button>
+<div class="seek"><label for="tick">Replay tick</label><input id="tick" type="range" min="0" max="80" value="0"></div>
+<output id="readout" for="tick"></output><label class="sr" for="speed">Speed</label><select id="speed"><option value=".5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option></select>
+</div>
+<footer class="view-foot"><span><i class="swatch modeled"></i> Recorded delivery</span><span><i class="swatch scripted"></i> Scripted traffic</span><span>Shift + scroll to zoom</span><label><input id="route" type="checkbox" checked> Route</label></footer>
+</section>
+<aside>
+<section class="inspector" aria-labelledby="unitTitle">
+<div class="inspect-top"><p class="eyebrow">ROBOT INSPECTOR</p><span id="unitCount" class="chip"></span></div>
+<h2 id="unitTitle">AMR 01</h2>
+<p id="unitState" class="unit-state"></p>
+<div id="units" class="units" aria-label="Select delivery robot"></div>
+<dl class="details"><div><dt>Order</dt><dd id="order"></dd></div><div><dt>Cargo</dt><dd id="cargo"></dd></div><div><dt>Battery</dt><dd id="battery"></dd></div><div><dt>Action</dt><dd id="action"></dd></div></dl>
+<div id="evidence"><h3 id="evidenceTitle">Order evidence</h3><p class="sub">Select a recorded event to jump to its tick.</p><ol id="events"></ol></div>
+</section>
+<section class="shift" id="shift" aria-labelledby="shiftTitle"><p class="eyebrow">RECORDED SHIFT</p><h3 id="shiftTitle">Fulfillment pulse</h3><dl><div><dd id="done"></dd><dt>Staged</dt></div><div><dd id="queue"></dd><dt>Queued</dt></div><div><dd id="backlog"></dd><dt>Backlog</dt></div></dl></section>
+</aside>
+</div>
+<section class="context"><div><p class="eyebrow">ABOUT THIS VIEW</p><h2 id="contextTitle"></h2></div><p id="phaseDescription"></p><p><strong>What counts:</strong> Positions, jobs and shift totals come from the simulator. Yard vehicles and extra handling robots are decorative and do not change evaluation.</p></section>
+</main>
+<footer class="site-foot"><span>Warehouse RL Lab / Factory Studio</span><span>Independent design study inspired by <a href="https://deepcake.ai/mirador">Deepcake’s Mirador</a></span></footer>
+</body>
+</html>

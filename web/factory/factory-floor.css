@@ -1,0 +1,187 @@
+.floor-mode {
+  --edge: 20px;
+  --top: max(var(--edge), env(safe-area-inset-top));
+  --right: max(var(--edge), env(safe-area-inset-right));
+  --bottom: max(var(--edge), env(safe-area-inset-bottom));
+  --left: max(var(--edge), env(safe-area-inset-left));
+  min-width: 0;
+  overflow: hidden;
+  background: var(--studio-backdrop);
+}
+
+.floor-mode .full-stage {
+  width: 100%;
+  height: 100vh;
+  height: 100dvh;
+  border: 0;
+  background: var(--studio-backdrop);
+}
+
+.floor-run,
+.floor-inspector,
+.floor-controls {
+  position: absolute;
+  z-index: 2;
+  color: var(--ink);
+  background: var(--panel);
+  border-radius: 12px;
+  box-shadow: 0 5px 22px #202a3126;
+}
+
+.floor-run,
+.floor-inspector {
+  top: var(--top);
+  max-height: calc(100% - var(--top) - 147px);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.floor-run { left: var(--left); width: min(300px, calc(100% - var(--left) - var(--right))); }
+.floor-run:not([open]) { width: max-content; }
+.floor-inspector { right: var(--right); width: min(288px, calc(100% - var(--left) - var(--right))); }
+.floor-inspector:not([open]) { width: max-content; }
+
+.floor-run[open],
+.floor-inspector[open] {
+  z-index: 3;
+}
+
+.floor-run > summary,
+.floor-inspector > summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 52px;
+  padding: 8px 14px;
+  cursor: pointer;
+  list-style: none;
+  font-size: .875rem;
+  font-weight: 650;
+}
+
+.floor-run > summary::-webkit-details-marker,
+.floor-inspector > summary::-webkit-details-marker { display: none; }
+
+.floor-run > summary::after,
+.floor-inspector > summary::after {
+  content: "";
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin-left: auto;
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg) translateY(-2px);
+}
+
+.floor-run[open] > summary::after,
+.floor-inspector[open] > summary::after { transform: rotate(225deg); }
+
+.floor-run > summary:focus-visible,
+.floor-inspector > summary:focus-visible { outline-offset: -4px; }
+
+.floor-run h1 { margin: 0; font-size: 1rem; line-height: 1.2; letter-spacing: -.02em; }
+.run-context { display: block; margin-top: 2px; color: var(--muted); font-size: .8125rem; }
+.floor-inspector > summary #unitTitle { color: var(--muted); white-space: nowrap; }
+
+.panel-body,
+.floor-inspector .inspector {
+  border: 0;
+  border-top: 1px solid var(--rule);
+  border-radius: 0;
+  padding: 12px 14px 14px;
+}
+
+.panel-body { display: grid; gap: 12px; }
+.run-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.run-fields > .run-field:first-child { grid-column: 1 / -1; }
+.run-field { display: grid; gap: 4px; min-width: 0; font-size: .875rem; font-weight: 600; }
+.run-field select { width: 100%; min-width: 0; min-height: 40px; padding: 0 6px; }
+.run-meta,
+.provenance { margin: 0; font-size: .875rem; color: var(--muted); }
+.provenance summary { cursor: pointer; }
+.provenance p { margin: 6px 0 0; line-height: 1.45; }
+.floor-links { display: flex; flex-wrap: wrap; gap: 8px 12px; font-size: .875rem; }
+
+.shift-pulse { border-top: 1px solid var(--rule); padding-top: 10px; }
+.shift-pulse dl { margin: 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.shift-pulse dd { margin: 0 0 2px; font-size: 1.25rem; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.shift-pulse dt { font-size: .8125rem; }
+
+.floor-inspector .unit-state { margin: 0; }
+.floor-inspector .units { margin-top: 10px; }
+.floor-inspector .inspector h2 { margin: 12px 0 4px; font-size: 1rem; letter-spacing: 0; }
+.floor-inspector .sub { margin: 0 0 8px; line-height: 1.35; }
+
+.floor-controls {
+  left: 50%;
+  bottom: var(--bottom);
+  transform: translateX(-50%);
+  width: min(544px, calc(100% - var(--left) - var(--right)));
+  padding: 5px;
+}
+
+.floor-mode .camera {
+  position: static;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 2px 5px;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+
+.camera-tools { min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 2px; }
+.floor-mode .camera button { min-height: 34px; padding-inline: 9px; font-size: .8125rem; }
+.floor-mode .camera #togglePanels { flex: none; border: 1px solid var(--rule); }
+.floor-mode .transport { padding: 5px; gap: 6px; border-bottom: 1px solid var(--rule); }
+.floor-mode .transport .primary { min-width: 60px; }
+.floor-mode .transport output { color: var(--ink); }
+.floor-options { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 4px 6px 3px; color: var(--muted); font-size: .8125rem; }
+.floor-options label { display: flex; align-items: center; gap: 4px; min-height: 24px; }
+.gestures { margin-right: auto; }
+
+.floor-mode .pin { min-width: 32px; min-height: 30px; }
+.floor-mode .pin[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--panel), 0 3px 10px #202a3159; }
+.floor-mode .full-stage[data-panels-hidden] .floor-controls { width: max-content; padding: 4px; }
+.floor-mode .full-stage[data-panels-hidden] .camera { justify-content: center; padding: 0; }
+
+@media (max-width: 700px) {
+  .floor-mode { --edge: 10px; }
+  .floor-run, .floor-inspector { max-height: calc(100% - var(--top) - 125px); }
+  .floor-run > summary, .floor-inspector > summary { gap: 8px; padding-inline: 10px; }
+  .floor-inspector:not([open]) > summary { display: grid; grid-template-columns: auto auto; gap: 0 8px; align-content: center; }
+  .floor-inspector:not([open]) > summary::after { grid-column: 2; grid-row: 1 / 3; align-self: center; }
+  .floor-inspector:not([open]) #unitTitle { grid-row: 2; }
+  .floor-inspector[open] {
+    inset: auto var(--right) var(--bottom) var(--left);
+    width: auto;
+    max-height: min(60%, 28rem);
+  }
+  .floor-mode .camera { gap: 4px; padding-inline: 2px; }
+  .floor-mode .camera button { padding-inline: 8px; }
+  .floor-options .gestures { display: none; }
+}
+
+@media (max-width: 370px) {
+  .floor-mode .camera button { padding-inline: 6px; }
+  .floor-mode .transport { gap: 4px; }
+  .floor-mode .transport .primary { min-width: 50px; }
+  .floor-mode .transport button, .floor-mode .transport select { padding-inline: 6px; }
+}
+
+@media (max-height: 540px) and (orientation: landscape) {
+  .floor-mode { --edge: 8px; }
+  .floor-controls { width: min(426px, calc(100% - var(--left) - var(--right))); }
+  .floor-run, .floor-inspector { max-height: calc(100% - var(--top) - 122px); }
+  .floor-options .gestures { display: none; }
+}
+
+@media (pointer: coarse) {
+  .run-field select { font-size: 1rem; min-height: 44px; }
+  .floor-mode .pin,
+  .floor-mode .camera button { min-height: 40px; }
+  .floor-mode .transport button, .floor-mode .transport select { min-height: 44px; }
+  .floor-options label { min-height: 32px; }
+}

@@ -3,10 +3,8 @@ import csv
 import re
 import subprocess
 import sys
-from functools import partial
-from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from threading import Thread, Timer
+from threading import Timer
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -30,8 +28,7 @@ def choose_setting(page, field, value):
 
 
 def preview_warehouse(page):
-    if page.locator("#warehouse-preview").is_visible():
-        page.locator("#warehouse-preview").click()
+    expect(page.locator("#warehouse-preview")).to_have_count(0)
     open_details(page, "#trace-details")
 
 
@@ -160,6 +157,62 @@ def check_config_presets(page, url):
     expect(page.locator("#status")).to_have_text("Ready")
 
 
+def save_training_run(page, name):
+    expect(page.locator("#status")).to_have_text("Complete")
+    archive = page.locator("#run-archive")
+    expect(archive).to_be_visible()
+    page.locator("#run-name").fill(name)
+    page.locator("#run-notes").fill("Saved from the browser smoke check")
+    page.locator("#save-run").click()
+    status = page.locator("#run-save-status")
+    expect(status).to_contain_text(f"Saved “{name}”.", timeout=15000)
+    factory_href = status.locator("a").get_attribute("href")
+    assert factory_href and factory_href.startswith("/?run=")
+    return factory_href
+
+
+def check_saved_run_library(browser, url, records, hosted):
+    context = browser.new_context(viewport={"width": 390, "height": 844}, reduced_motion="reduce")
+    try:
+        page = context.new_page()
+        page.goto(url)
+        expect(page.get_by_role("heading", name="Factory Display.")).to_be_visible()
+        expect(page.locator("#replay-run option")).to_have_count(3, timeout=20000)
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
+        page.get_by_role("link", name="Saved Runs", exact=True).click()
+        expect(page.locator("#library-status")).to_have_text("2 saved runs.")
+        for name, phase, href in records:
+            page.get_by_role("row").filter(has_text=name).get_by_role("button", name="Review").click()
+            expect(page.locator("#detail-name")).to_have_text(name)
+            expect(page.locator("#detail-notes")).to_contain_text("Saved from the browser")
+            expect(page.locator("#detail-curve-caption")).to_contain_text("25 episodes")
+            expect(page.locator("#detail-evaluation")).to_be_visible()
+            expect(page.locator("#detail-settings")).to_contain_text("Simulator SHA-256")
+            expect(page.locator("#detail-factory")).to_have_attribute("href", href)
+            page.locator("#detail-factory").click()
+            expect(page.locator("#factory-source")).to_have_text("Saved training run", timeout=20000)
+            expect(page.locator("#phaseTitle")).to_contain_text(phase)
+            assert int(page.locator("#tick").get_attribute("max")) > 1
+            page.locator("#play").click()
+            expect(page.locator("#readout")).to_have_text(re.compile(r"^(?!00)[0-9]+ /"))
+            expect(page.locator("#units button")).to_have_count(2 if phase == "Continuous fulfillment" else 1)
+            page.locator("#fullscreen-link").click()
+            expect(page.locator("#runContext")).to_have_text(name)
+            expect(page.locator("#runPanel #sourceField")).to_be_hidden()
+            page.goto(f"{url}/runs.html")
+        if hosted:
+            saved_id = records[0][2].split("=")[1]
+            response = context.request.get(f"{url}/api/runs", headers={"X-Preview-Identity": "anonymous"})
+            assert response.status == 401
+            response = context.request.get(f"{url}/api/runs/{saved_id}", headers={"X-Preview-Identity": "other-owner"})
+            assert response.status == 404
+            assert context.request.get(
+                f"{url}/api/runs", headers={"X-Preview-Identity": "other-owner"},
+            ).json() == {"runs": []}
+    finally:
+        context.close()
+
+
 def check_grid_playback(page):
     page.clock.install()
     choose_setting(page, "algorithm", "dqn")
@@ -184,6 +237,7 @@ def check_grid_playback(page):
     """)
     page.locator("#start").click()
     page.wait_for_function("typeof window.releaseFirstBatch === 'function'", timeout=30000)
+    expect(page.locator("#run-archive")).to_be_hidden()
     expect(page.locator("#monitor-range")).to_have_text("First group at episode 50")
     expect(page.locator("#monitor-status")).to_have_text("0 of 50 episodes trained")
     expect(page.locator("#monitor-setup-link")).to_be_hidden()
@@ -242,8 +296,6 @@ def check_grid_playback(page):
     expect(page.locator("#monitor-range")).to_have_text("Viewing episodes 1–50")
     expect(control).to_have_text("Show latest group")
     expect(control).to_be_enabled()
-    page.locator("#warehouse-preview").press("Enter")
-    expect(selected).to_be_focused()
     control.click()
     expect(page.locator("#monitor-range")).to_have_text("Viewing episodes 51–65")
     expect(progress).to_have_attribute("value", "1")
@@ -402,9 +454,15 @@ def check_multiple_layouts(page):
     check_policy_replay(page)
     expect(page.locator("#policy-evaluation")).to_contain_text("Offset cross-aisle (unseen in training)")
     expect(page.locator("#policy-evaluation")).to_contain_text("4 across orders and starting charges")
+    policy_title = page.locator("#trace-title").inner_text()
+    scenario = " · ".join(policy_title.split(" · ")[1:-2])
+    assert scenario.startswith("Offset cross-aisle · refill order · ")
     page.locator("#reference").click()
-    expect(page.locator("#trace-title")).to_contain_text("Offset cross-aisle")
+    expect(page.locator("#trace-title")).to_contain_text(f"Fastest route · {scenario}")
     expect(page.locator("#trace-limit")).to_have_text("0 / 19")
+    page.get_by_role("button", name="Back to policy replay").click()
+    expect(page.locator("#floor-heading")).to_have_text("Trained policy replay")
+    expect(page.locator("#trace-title")).to_have_text(policy_title)
     choose_setting(page, "evaluation-floor", "parallel")
     expect(page.locator("#reference")).to_be_hidden()
     check_policy_replay(page)
@@ -638,7 +696,8 @@ def check_single_robot_algorithms(page):
     expect(algorithm).to_have_value("q_learning")
 
 
-def check_browser(url, channel):
+def check_browser(url, channel, hosted=False):
+    train_url = f"{url}/train/"
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(channel=channel)
         try:
@@ -654,8 +713,9 @@ def check_browser(url, channel):
             page.on("pageerror", lambda error: errors.append(str(error)))
             page.on("response", record_response)
             try:
-                page.goto(f"{url}/#episode-grid")
+                page.goto(f"{train_url}#episode-grid")
                 expect(page.locator("#status")).to_have_text("Ready", timeout=25000)
+                expect(page.locator("#run-archive")).to_be_hidden()
                 expect(page.locator("#floor-heading")).to_have_text("Warehouse map")
                 expect(page.locator("#map")).to_be_in_viewport(ratio=1)
                 expect(page.locator("#play")).to_be_in_viewport(ratio=1)
@@ -751,15 +811,13 @@ def check_browser(url, channel):
                     expect(scrubber).to_have_value(scrubber.get_attribute("max"))
                     expect(cumulative).to_have_text(reward)
                     expect(page.locator("#jump-outcome-status")).to_have_text(re.compile(r".+ at tick \d+\."))
-                    page.locator("#warehouse-preview").press("Enter")
-                    expect(cumulative).to_have_text("0")
-                    expect(selected).to_be_focused()
-                    expect(page.locator("#curve-selection")).to_be_hidden()
                     check_policy_replay(page)
+                    expect(cumulative).to_have_text("0")
+                    expect(page.locator("#curve-selection")).to_be_hidden()
                     expect(page.locator("#policy-evaluation")).to_contain_text("1 across the static floor")
                     expect(selected).to_have_attribute("aria-pressed", "false")
                     page.locator("#reference").click()
-                    expect(page.locator("#trace-title")).to_contain_text("Fastest route")
+                    expect(page.locator("#trace-title")).to_contain_text("Fastest route · static floor")
                     expect(page.locator("#trace-limit")).to_have_text("0 / 14")
                     records = exported_episodes(page)
                     assert not {"profile", "traffic", "phase", "exposures", "exposure_cost", "reward_exposure"} & records[0].keys()
@@ -769,7 +827,7 @@ def check_browser(url, channel):
                 map_key.click()
                 expect(page.locator("#map-key-reference")).to_be_visible()
                 map_key.click()
-                page.locator("#warehouse-preview").click()
+                page.locator("#map").scroll_into_view_if_needed()
                 page.set_viewport_size({"width": 390, "height": 740})
                 expect(page.locator("#map")).to_be_in_viewport(ratio=1)
                 expect(page.locator("#open-episodes")).to_be_in_viewport(ratio=0.95)
@@ -819,12 +877,26 @@ def check_browser(url, channel):
                 check_single_robot_algorithms(page)
                 check_reward_weights(page)
                 expect(page.locator("#error")).to_be_hidden()
-                page.close()
+                first_name = "Recorded shift sample"
+                first_href = save_training_run(page, first_name)
+                expect(page.locator("#run-save-status")).to_contain_text(first_name)
+                assert save_training_run(page, first_name) == first_href
+                choose_setting(page, "environment", "navigation")
+                page.locator("#start").click()
+                expect(page.locator("#status")).to_have_text("Complete", timeout=25000)
+                second_name = "Recorded navigation sample"
+                second_href = save_training_run(page, second_name)
+                assert second_href != first_href
+                page.context.close()
+                check_saved_run_library(browser, url, [
+                    (first_name, "Continuous fulfillment", first_href),
+                    (second_name, "Navigation", second_href),
+                ], hosted)
                 grid_page = browser.new_page(viewport={"width": 1536, "height": 900}, reduced_motion="no-preference")
                 grid_page.set_default_timeout(5000)
                 grid_page.on("pageerror", lambda error: errors.append(str(error)))
                 grid_page.on("response", record_response)
-                grid_page.goto(url)
+                grid_page.goto(train_url)
                 expect(grid_page.locator("#status")).to_have_text("Ready", timeout=25000)
                 check_grid_playback(grid_page)
                 grid_page.close()
@@ -832,7 +904,7 @@ def check_browser(url, channel):
                 preset_page.set_default_timeout(5000)
                 preset_page.on("pageerror", lambda error: errors.append(str(error)))
                 preset_page.on("response", record_response)
-                check_config_presets(preset_page, url)
+                check_config_presets(preset_page, train_url)
             finally:
                 if errors:
                     raise RuntimeError("\n".join(errors))
@@ -840,9 +912,9 @@ def check_browser(url, channel):
             browser.close()
 
 
-def check_local(channel):
+def check_server(command, channel, hosted=False):
     with subprocess.Popen(
-        [sys.executable, "-B", "app.py", "--port", "0"],
+        command,
         cwd=PROJECT_ROOT,
         stdout=subprocess.PIPE,
         text=True,
@@ -857,23 +929,18 @@ def check_local(channel):
             url = startup.rpartition(" ")[2]
             if not re.fullmatch(r"http://127\.0\.0\.1:[1-9]\d*", url):
                 raise RuntimeError(f"Dashboard failed to start within 10 seconds: {startup or 'no startup output'}")
-            check_browser(url, channel)
+            check_browser(url, channel, hosted=hosted)
         finally:
             server.terminate()
 
 
+def check_local(channel):
+    check_server([sys.executable, "-B", "app.py", "--port", "0", "--runs-db", ":memory:"], channel)
+
+
 def check_hosted(channel):
     subprocess.run([sys.executable, "scripts/build_hosted_dashboard.py"], cwd=PROJECT_ROOT, check=True)
-    output = PROJECT_ROOT / "sites" / "warehouse-rl-lab" / "dist"
-    handler = partial(SimpleHTTPRequestHandler, directory=output)
-    with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
-        worker = Thread(target=server.serve_forever)
-        worker.start()
-        try:
-            check_browser(f"http://127.0.0.1:{server.server_port}", channel)
-        finally:
-            server.shutdown()
-            worker.join()
+    check_server(["node", "scripts/preview_hosted_dashboard.mjs"], channel, hosted=True)
 
 
 def main():
@@ -883,7 +950,7 @@ def main():
     options = parser.parse_args()
     check = check_hosted if options.hosted else check_local
     check(options.channel)
-    print("Dashboard smoke passed for V0 through V7, including PPO replay, DQN grid playback, and configuration presets.")
+    print("Dashboard smoke passed for V0–V7, configuration presets, and two saved replays in a fresh browser context.")
 
 
 if __name__ == "__main__":

@@ -24,13 +24,15 @@ The command generates `docs/report/Warehouse_RL_Lab_Report_Pandoc.docx`. Before 
 
 ## Hosted dashboard
 
-Open [Warehouse RL Lab on ChatGPT Sites](https://warehouse-rl-lab.teamngnew-6178.chatgpt.site). The same Python training engine runs in a browser worker. Each tab has its own training run. Download the CSV before closing or reloading the tab.
+The merged dashboard opens on **Factory Display**. Use **Train** to run the Python training engine in a browser worker. Each tab has its own active training run. When training finishes, use **Keep this result** to save the run by name. Add notes if you want to record why you ran it.
 
-Run `python scripts/build_hosted_dashboard.py` to build the assets into `sites/warehouse-rl-lab/dist`. The hosted URL serves the published version until a new version is deployed.
+**Saved Runs** shows the configuration, simulator fingerprint, learning curve, and captured policy evaluation. Open a run in **Factory Display** for its replay. The display also includes recorded reference demos. After publication on [Warehouse RL Lab on ChatGPT Sites](https://warehouse-rl-lab.teamngnew-6178.chatgpt.site), sign in with the same ChatGPT account to open saved runs on another device. The Site indexes runs in D1 and keeps their full archives in R2. In-progress training lives in its original tab. **Saved configurations** are stored in the browser profile.
+
+Run `python scripts/build_hosted_dashboard.py` to build the Worker and database migrations into `sites/warehouse-rl-lab/worker-dist`. The hosted URL serves the published version until a new version is deployed.
 
 ## Run a local preview
 
-From the project root, run `python app.py` and open `http://127.0.0.1:8765` in a browser. Python 3.10 or newer is required. The dashboard and agents use the Python standard library and browser-native graphics, so there are no packages to install.
+From the project root, run `python app.py` and open `http://127.0.0.1:8765` in a browser. Python 3.10 or newer is required. Local saves use `sites/warehouse-rl-lab/local-runs.sqlite3` in that checkout. Pass `--runs-db` to open a different local database.
 
 The server loads the dashboard files at startup. After updating the checkout, save any training results you need, stop that checkout’s server with `Ctrl+C`, and start it again. If you don’t know which process owns the port, use `python app.py --port 0` and open the free address it prints.
 
@@ -54,7 +56,7 @@ python scripts/check_dashboard.py
 python scripts/check_dashboard.py --hosted
 ```
 
-Each check starts a separate server on a free port and exercises warehouse environments V0 through V7. The browser checks include Q-learning and PPO training and replay, delayed DQN grid playback, reward settings, and saved configurations. The checks shut down their servers when finished. On Windows with Microsoft Edge installed, add `--channel msedge` to both checks and skip the Chromium download.
+Each check starts a separate server on a free port and exercises warehouse environments V0 through V7. The browser checks include Q-learning and PPO training and replay, delayed DQN grid playback, reward settings, and saved configurations. They also save two runs and verify playback from a fresh browser context. The hosted check requires Node.js 24 and runs the built Worker with local storage bindings and simulated sign-in. The checks shut down their servers when finished. On Windows with Microsoft Edge installed, add `--channel msedge` to both checks and skip the Chromium download.
 
 Push feature branches and open pull requests to `main`. GitHub Actions runs the `Dashboard smoke` job on those pull requests. The branch protection rule requires that check to pass on an up-to-date branch before merging, including for repository admins.
 
@@ -62,9 +64,9 @@ Push feature branches and open pull requests to `main`. GitHub Actions runs the 
 
 Publish to the existing Warehouse RL Lab Site whenever a task changes the hosted dashboard. A verified local worktree can be deployed before its branch is committed, pushed, or merged on GitHub.
 
-1. Run both dashboard smoke checks from the task worktree. Use the assets the hosted smoke check builds in `sites/warehouse-rl-lab/dist`.
-2. Update the existing Site's separate source repository with those assets. Commit and push the Site source so ChatGPT Sites can deploy the exact build. Save and deploy that version with the existing access settings.
-3. Verify that the deployment succeeded before handing off. Record the task branch and base commit, whether the build includes uncommitted changes, the Site source commit, the live version, and the URL.
+1. Run both dashboard smoke checks from the task worktree. Use the Worker and migrations the hosted smoke check builds in `sites/warehouse-rl-lab/worker-dist`.
+2. Update the existing Site's separate source repository with the verified Worker and migrations under `dist`. Keep the existing Site ID, remove the static hosting setting, and bind D1 as `RUNS_DB` and R2 as `RUN_ARCHIVES` in the hosting manifest. Commit and push the Site source so ChatGPT Sites can deploy the exact build. Save and deploy that version with the existing access settings.
+3. Verify the deployment and reopen two saved sample runs from a separate signed-in browser profile. Record the task branch and base commit, whether the build includes uncommitted changes, the Site source commit, the live version, and the URL.
 
 ## Watch a training run
 
@@ -72,7 +74,7 @@ Publish to the existing Warehouse RL Lab Site whenever a task changes the hosted
 2. Use **Saved configurations** to name a setup and save it for the selected phase. Load it to restore the training settings, reward weights, learner hyperparameters, and grid sampling for the next run. Saved setups stay in the browser profile for that dashboard address.
 3. Start training from the top bar. Each new run follows the latest recorded trace. Scrub, pause playback, or select an episode to hold the current view. **Tick reward** shows the current transition’s reward. **Cumulative reward** sums the rewards through the displayed tick. **Show latest** resumes following the training trace.
 4. Use **Route maps** to watch up to ten recorded episodes together. The default grid samples every 10 episodes and starts a new group every 100. The grid repeats a group while the next group trains, and the final group plays once. **Pause grid** holds the thumbnails in place. **Grid sampling** settings apply to the next run.
-5. Pause or finish training to use **Replay policy**. **Policy evaluation** summarizes the frozen policy and **Policy replay** in Configure sets the evaluation floor or fleet scenario. Use the reference route to compare the replay with the planner or dispatcher. Select **Warehouse view** to return to the preview.
+5. Pause or finish training to use **Replay policy**. **Policy evaluation** summarizes the frozen policy and **Policy replay** in Configure sets the evaluation floor or fleet scenario. Use the controls under the map to switch between the loaded policy replay and its reference route. Both titles name the same scenario.
 6. Download the training CSV to compare runs. It records applied reward weights, run settings, per-episode outcomes, and reward totals by component.
 
 The completion rate and mean return show the latest 25 training episodes, or all available episodes if fewer have completed. Episode return is the undiscounted sum of recorded rewards.
