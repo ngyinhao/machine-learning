@@ -7,6 +7,7 @@ const WarehouseMap = (() => {
     floor: "#19241f", aisle: "#304239", tile: "#26362e", rack: "#788d7e",
     pale: "#d5e2d6", lime: "#e5f787", returning: "#b9d6a3", reference: "#b6d5e8",
     preview: "#899c76", amber: "#ffac73", parcel: "#eee2b8", home: "#9bc9c4",
+    blue: "#a1dbf2", depleted: "#ff8c7c",
     wall: "#46514d", joint: "#35413c", outer: "#586660", lip: "#303d37", edge: "#84938a",
   };
   const routes = {
@@ -16,6 +17,7 @@ const WarehouseMap = (() => {
     preview: [palette.preview, 2, [2, 6]],
   };
   const moves = { Up: [0, -1], Right: [1, 0], Down: [0, 1], Left: [-1, 0] };
+  const vehicles = ["robot", "scripted_robot", "second_robot"];
   const sameCell = (first, second) => first && second && first.every((coordinate, axis) => coordinate === second[axis]);
   const direction = (before, after) => Math.atan2(after[1] - before[1], after[0] - before[0]);
 
@@ -78,7 +80,7 @@ const WarehouseMap = (() => {
     context.restore();
   }
 
-  function glyph(context, name, position, scale = 1, angle = 0, compact = false) {
+  function glyph(context, name, position, scale = 1, angle = 0, compact = false, color = palette.lime) {
     context.save();
     context.translate(...position);
     context.rotate(angle);
@@ -87,7 +89,7 @@ const WarehouseMap = (() => {
       case "loaded":
       case "unloaded":
         box(context, -10, -13, 17, 26, 3, palette.floor);
-        box(context, -13, -10, 26, 20, [4, 8, 8, 4], palette.lime, palette.floor);
+        box(context, -13, -10, 26, 20, [4, 8, 8, 4], color, palette.floor);
         stroke(context, [[6, -4], [10, 0], [6, 4]], palette.floor, 2);
         box(context, -9, -5.5, 10, 11, 1, name === "loaded" ? palette.parcel : null, palette.floor);
         if (!compact && name === "loaded") stroke(context, [[-4, -5], [-4, 4]], palette.floor, 1.4);
@@ -123,6 +125,7 @@ const WarehouseMap = (() => {
       case "delivery":
       case "returned":
       case "timeout":
+      case "depleted":
         badge(context, name);
         break;
       default:
@@ -133,7 +136,8 @@ const WarehouseMap = (() => {
 
   function badge(context, name) {
     const success = name === "delivery" || name === "returned";
-    const color = success ? palette.lime : name === "wait" ? palette.pale : palette.amber;
+    const color = success ? palette.lime : name === "wait" ? palette.pale
+      : name === "depleted" ? palette.depleted : palette.amber;
     if (name === "returned") {
       context.beginPath();
       context.moveTo(-8, -2);
@@ -163,6 +167,10 @@ const WarehouseMap = (() => {
       case "timeout":
         stroke(context, [[0, -4], [0, 0], [3, 1.5]], color, 1.8);
         break;
+      case "depleted":
+        stroke(context, [[-3, -3], [3, 3]], color, 1.8);
+        stroke(context, [[-3, 3], [3, -3]], color, 1.8);
+        break;
       default:
         stroke(context, [[-4, 0], [-1.5, 3], [4, -3]], color, 1.8);
     }
@@ -172,10 +180,13 @@ const WarehouseMap = (() => {
     constructor(world) {
       this.world = world;
       this.cellSize = (size - inset * 2) / world.layout.length;
-      this.layer = document.createElement("canvas");
-      this.thumbnail = document.createElement("canvas");
+      this.layers = new Map();
+      this.thumbnails = new Map();
       this.traces = new WeakMap();
-      this.buildLayer(this.thumbnail, 250, true);
+    }
+
+    floorPlan(layout) {
+      return layout === "fulfillment" ? this.world.fulfillment.floor : this.world.floor_plans[layout ?? "original"];
     }
 
     center(point) {
@@ -184,13 +195,22 @@ const WarehouseMap = (() => {
 
     resize(canvas) {
       const pixels = Math.round(canvas.clientWidth * Math.min(devicePixelRatio || 1, 2));
-      if (!pixels || (pixels === canvas.width && this.layer.width === pixels && this.layer.height === pixels)) return;
+      if (!pixels || pixels === canvas.width) return;
       canvas.width = canvas.height = pixels;
-      this.buildLayer(this.layer, pixels, false);
+      this.layers.clear();
     }
 
-    buildLayer(canvas, pixels, compact) {
-      const { layout, start, dock } = this.world;
+    floorLayer(floor, pixels, compact) {
+      const layers = compact ? this.thumbnails : this.layers;
+      if (!layers.has(floor)) {
+        const canvas = document.createElement("canvas");
+        this.buildLayer(canvas, floor, pixels, compact);
+        layers.set(floor, canvas);
+      }
+      return layers.get(floor);
+    }
+
+    buildLayer(canvas, { cells: layout, charger, dock }, pixels, compact) {
       const cell = this.cellSize;
       canvas.width = canvas.height = pixels;
       const context = canvas.getContext("2d");
@@ -212,7 +232,7 @@ const WarehouseMap = (() => {
           const perimeter = row === 0 || column === 0 || row === layout.length - 1 || column === tiles.length - 1;
           if (perimeter) continue;
           const point = this.center([column, row]);
-          context.fillStyle = row === start[1] && row === dock[1] ? palette.aisle : palette.tile;
+          context.fillStyle = row === charger[1] && row === dock[1] ? palette.aisle : palette.tile;
           context.fillRect(point[0] - cell / 2 + .5, point[1] - cell / 2 + .5, cell - 1, cell - 1);
           if (tile === "#") glyph(context, "shelf", point, cell / 35);
           if (tile === "S") glyph(context, "home", point, cell / 33);
@@ -224,28 +244,37 @@ const WarehouseMap = (() => {
     drawLegend(canvas) {
       const context = canvas.getContext("2d");
       context.clearRect(0, 0, canvas.width, canvas.height);
-      glyph(context, canvas.dataset.mapKey, [canvas.width / 2, canvas.height / 2], canvas.width / 34);
+      const key = canvas.dataset.mapKey;
+      const position = [canvas.width / 2, canvas.height / 2];
+      if (key === "secondary") {
+        glyph(context, "unloaded", position, canvas.width / 34, 0, false, palette.blue);
+      } else {
+        glyph(context, key, position, canvas.width / 34);
+      }
     }
 
     prepare(frames) {
       if (this.traces.has(frames)) return this.traces.get(frames);
-      let angle = 0;
       const trace = {
         points: frames.map((frame) => this.center(frame.robot)),
-        robot: frames.map((frame, index) => {
-          const before = frames[index - 1]?.robot;
-          if (before && !sameCell(before, frame.robot)) angle = direction(before, frame.robot);
-          return angle;
-        }),
+        headings: Object.fromEntries(vehicles.filter((vehicle) => frames[0][vehicle]).map((vehicle) => {
+          let angle = 0;
+          return [vehicle, frames.map((frame, index) => {
+            const before = frames[index - 1]?.[vehicle];
+            const after = frame[vehicle];
+            if (before && after && !sameCell(before, after)) angle = direction(before, after);
+            return angle;
+          })];
+        })),
       };
       this.traces.set(frames, trace);
       return trace;
     }
 
-    pose(frames, tick, fraction, headings) {
+    pose(frames, tick, fraction, vehicle, headings) {
       const previous = Math.max(0, tick - 1);
-      const destination = frames[tick].robot;
-      const origin = frames[previous].robot;
+      const destination = frames[tick][vehicle];
+      const origin = frames[previous][vehicle] ?? destination;
       const position = this.center(destination.map((coordinate, axis) => origin[axis] + (coordinate - origin[axis]) * fraction));
       const turn = headings[tick] - headings[previous];
       const angle = headings[previous] + Math.atan2(Math.sin(turn), Math.cos(turn)) * fraction;
@@ -257,22 +286,83 @@ const WarehouseMap = (() => {
       const fraction = position % 1 || 1;
       const settled = Math.floor(position);
       const frame = frames[settled];
+      const floor = this.floorPlan(frame.layout);
       const trace = this.prepare(frames);
-      const robot = this.pose(frames, target, fraction, trace.robot);
-      const layer = compact ? this.thumbnail : this.layer;
       const scale = context.canvas.width / size;
       const vehicleScale = this.cellSize / (compact ? 29 : 32);
+      context.save();
       context.setTransform(scale, 0, 0, scale, 0, 0);
-      context.drawImage(layer, 0, 0, size, size);
+      context.drawImage(this.floorLayer(floor, context.canvas.width, compact), 0, 0, size, size);
+      this.drawStations(context, floor, frame);
 
-      this.drawRoute(context, trace.points, settled, frame.delivery_tick, robot.position, mode);
-      glyph(context, frame.delivery_tick == null ? "loaded" : "unloaded", robot.position,
-        vehicleScale, robot.angle, compact);
-      if (frame.delivery_tick != null) {
-        const [dockX, dockY] = this.center(this.world.dock);
-        glyph(context, "parcel", [dockX, dockY + this.cellSize * .31], this.cellSize / 62);
+      if (frame.fleet) {
+        frame.fleet.forEach((robot, index) => {
+          if (!frames[target].fleet[index].present) return;
+          const vehicle = index ? "second_robot" : "robot";
+          const pose = this.pose(frames, target, fraction, vehicle, trace.headings[vehicle]);
+          const color = index ? palette.blue : palette.lime;
+          glyph(context, robot.cargo != null ? "loaded" : "unloaded", pose.position, vehicleScale, pose.angle, compact, color);
+          this.drawEvent(context, robot, this.center(frame[vehicle]), frame.tick, compact, feedback);
+        });
+      } else {
+        const robot = this.pose(frames, target, fraction, "robot", trace.headings.robot);
+        this.drawRoute(context, trace.points, settled, frame.delivery_tick, robot.position, mode);
+        if (frame.scripted_robot) {
+          const scripted = this.pose(frames, target, fraction, "scripted_robot", trace.headings.scripted_robot);
+          glyph(context, frame.replenished ? "unloaded" : "loaded", scripted.position,
+            vehicleScale, scripted.angle, compact, palette.blue);
+          if (frame.scripted_denied) glyph(context, "blocked", this.center(frame.scripted_robot), compact ? 1.2 : 1);
+        }
+        const carrying = frame.order ? frame.cargo != null : frame.delivery_tick == null;
+        glyph(context, carrying ? "loaded" : "unloaded", robot.position, vehicleScale, robot.angle, compact);
+        if (!frame.order && frame.delivery_tick != null) {
+          const [dockX, dockY] = this.center(floor.dock);
+          glyph(context, "parcel", [dockX, dockY + this.cellSize * .31], this.cellSize / 62);
+        }
+        this.drawEvent(context, frame, this.center(frame.robot), frame.tick, compact, feedback);
       }
-      this.drawEvent(context, frame, this.center(frame.robot), compact, feedback);
+      context.restore();
+    }
+
+    drawStation(context, point, label, fill, accent, dock = false) {
+      const [horizontal, vertical] = this.center(point);
+      const radius = this.cellSize * .42;
+      box(context, horizontal - radius, vertical - radius, radius * 2, radius * 2, 4, fill, accent);
+      if (dock) glyph(context, "dock", [horizontal, vertical - 5]);
+      context.fillStyle = accent;
+      context.font = "650 9px ui-monospace, monospace";
+      context.textAlign = "center";
+      context.textBaseline = "middle";
+      context.fillText(label, horizontal, vertical + 13, radius * 2 - 4);
+    }
+
+    drawStations(context, floor, frame) {
+      if (frame.fleet) {
+        this.world.fleet.chargers.forEach((point, index) =>
+          this.drawStation(context, point, `CHARGE ${index + 1}`, "#354f50", "#b8e4e6"));
+      } else if (frame.charge != null) {
+        this.drawStation(context, floor.charger, "CHARGE", "#354f50", "#b8e4e6");
+      }
+      if (frame.fleet || frame.pack_tick !== undefined) {
+        const service = frame.shift?.service_left;
+        this.drawStation(context, floor.packing_station, service ? `PACK ${service}` : "PACK", "#574631", "#ffcc98");
+        this.drawStation(context, floor.dock, "STAGE", "#46573a", palette.lime, true);
+      }
+      if (frame.shift) {
+        this.world.fulfillment.queue_bays.forEach((point, index) =>
+          this.drawStation(context, point, `WAIT ${index + 1}`, "#333951", "#c4c9fc"));
+      }
+      if (frame.order || frame.fleet) {
+        for (const [item, [bay, point]] of Object.entries(floor.pick_bays)) {
+          const active = !frame.shift && item === (frame.fleet?.[0].order ?? frame.order);
+          const accent = active ? palette.lime : frame.fleet && !frame.shift ? palette.blue : palette.pale;
+          this.drawStation(context, point, `PICK ${bay}`, active ? "#46573a" : "#3c5145", accent);
+        }
+      }
+      if (frame.scripted_robot) {
+        this.drawStation(context, this.world.shared_aisles.parking, "PARK", "#2c4652", palette.blue);
+        this.drawStation(context, this.world.shared_aisles.replenishment_bay, "REFILL", "#2c4652", palette.blue);
+      }
     }
 
     drawRoute(context, points, settled, delivered, position, mode) {
@@ -290,17 +380,19 @@ const WarehouseMap = (() => {
       }
     }
 
-    drawEvent(context, frame, [x, y], compact, feedback) {
-      const docked = frame.delivery_tick === frame.tick;
+    drawEvent(context, frame, [x, y], tick, compact, feedback) {
+      const docked = frame.delivery_tick === tick;
       const badgeScale = compact ? 1.2 : 1;
-      if (frame.outcome === "timeout") {
-        glyph(context, "timeout", [x + 16, y - 16], badgeScale);
+      if (frame.outcome === "timeout" || frame.outcome === "depleted") {
+        glyph(context, frame.outcome, [x + 16, y - 16], badgeScale);
       } else if (docked || frame.outcome === "delivered" || frame.outcome === "returned") {
-        glyph(context, docked ? "delivery" : "returned", [x + 16, y - 16], badgeScale);
+        glyph(context, frame.outcome === "returned" ? "returned" : "delivery", [x + 16, y - 16], badgeScale);
+      } else if (frame.primary_denied || frame.denied) {
+        glyph(context, "blocked", [x + 16, y - 16], badgeScale);
       } else if (frame.action === "Wait") {
         glyph(context, "wait", [x + 16, y - 16], badgeScale);
       }
-      if (frame.blocked && moves[frame.action]) {
+      if (frame.blocked && !frame.primary_denied && !frame.denied && moves[frame.action]) {
         const [dx, dy] = moves[frame.action];
         const badgePoint = [x + dx * this.cellSize, y + dy * this.cellSize];
         stroke(context, [[x + dx * 17, y + dy * 17], badgePoint], palette.amber, 1.8, [2, 4]);
@@ -309,7 +401,8 @@ const WarehouseMap = (() => {
       if (feedback < 1) {
         context.globalAlpha = .45 * (1 - feedback);
         const spread = 23 + feedback * 7;
-        box(context, x - spread, y - spread, spread * 2, spread * 2, 6, null, palette.lime);
+        const color = frame.outcome === "depleted" ? palette.depleted : palette.lime;
+        box(context, x - spread, y - spread, spread * 2, spread * 2, 6, null, color);
         context.globalAlpha = 1;
       }
     }

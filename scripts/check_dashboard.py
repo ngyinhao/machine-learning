@@ -32,6 +32,38 @@ def preview_warehouse(page):
     open_details(page, "#trace-details")
 
 
+def canvas_pixel(locator, horizontal, vertical):
+    return locator.evaluate("""(canvas, [horizontal, vertical]) =>
+        Array.from(canvas.getContext("2d").getImageData(
+            Math.floor(horizontal / 500 * canvas.width),
+            Math.floor(vertical / 500 * canvas.height), 1, 1
+        ).data)""", [horizontal, vertical])
+
+
+def check_map_styles(page):
+    canvas = page.locator("#map")
+    map_key = page.locator("#map-key-heading")
+    perimeter = canvas_pixel(canvas, 55, 55)
+    assert perimeter == [70, 81, 77, 255], "Expected the V0 perimeter wall"
+    map_key.click()
+    expect(page.locator("#map-key-parcel")).to_be_visible()
+    expect(page.locator("#map-key-home")).to_be_visible()
+
+    environments = (
+        "stocked_racks", "charging_dock", "pack_and_stage", "multiple_layouts",
+        "shared_aisles", "two_learning_robots", "continuous_fulfillment",
+    )
+    for version, environment in enumerate(environments, start=1):
+        choose_setting(page, "environment", environment)
+        assert canvas_pixel(canvas, 55, 55) == perimeter, f"V{version} perimeter differs from V0"
+        expect(page.locator("#map-key-parcel")).to_be_hidden()
+        expect(page.locator("#map-key-dock-label")).to_have_text("Outbound staging" if version >= 3 else "Delivery dock")
+    expect(page.locator("#second-robot-key")).to_be_visible()
+    expect(page.locator("#map-key-outbound")).to_be_hidden()
+    choose_setting(page, "environment", "navigation")
+    map_key.click()
+
+
 def check_policy_replay(page):
     page.locator("#replay").click()
     expect(page.locator("#floor-heading")).to_have_text("Trained policy replay", timeout=15000)
@@ -450,10 +482,8 @@ def check_multiple_layouts(page):
         card.click()
         expect(page.locator("#trace-title")).to_contain_text(floor)
         expect(page.locator("#map")).to_have_attribute("aria-label", re.compile(rf"^{floor} floor\."))
-    shelf_sample = """canvas => Array.from(canvas.getContext("2d").getImageData(
-        Math.floor(172 / 500 * canvas.width), Math.floor(128 / 500 * canvas.height), 1, 1
-    ).data)"""
-    assert original_card.locator("canvas").evaluate(shelf_sample) != parallel_card.locator("canvas").evaluate(shelf_sample)
+        assert canvas_pixel(card.locator("canvas"), 55, 55) == canvas_pixel(page.locator("#map"), 55, 55)
+    assert canvas_pixel(original_card.locator("canvas"), 172, 128) != canvas_pixel(parallel_card.locator("canvas"), 172, 128)
 
     records = exported_episodes(page)
     assert {record["layout"] for record in records} == {"original", "parallel"}
@@ -740,6 +770,7 @@ def check_browser(url, channel, hosted=False):
                 expect(legend.locator("ul")).to_be_visible()
                 map_key.press("Space")
                 expect(legend.locator("ul")).to_be_hidden()
+                check_map_styles(page)
                 expect(page.locator("#monitor-play")).to_be_hidden()
                 expect(page.locator("#monitor-status")).to_have_text("No episodes recorded yet.")
                 scrubber = page.get_by_role("slider", name="Trace tick")
