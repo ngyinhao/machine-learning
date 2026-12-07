@@ -34,8 +34,7 @@ def choose_setting(page, field, value):
 
 
 def preview_warehouse(page):
-    if page.locator("#warehouse-preview").is_visible():
-        page.locator("#warehouse-preview").click()
+    expect(page.locator("#warehouse-preview")).to_have_count(0)
     open_details(page, "#trace-details")
 
 
@@ -246,8 +245,6 @@ def check_grid_playback(page):
     expect(page.locator("#monitor-range")).to_have_text("Viewing episodes 1–50")
     expect(control).to_have_text("Show latest group")
     expect(control).to_be_enabled()
-    page.locator("#warehouse-preview").press("Enter")
-    expect(selected).to_be_focused()
     control.click()
     expect(page.locator("#monitor-range")).to_have_text("Viewing episodes 51–65")
     expect(progress).to_have_attribute("value", "1")
@@ -414,9 +411,15 @@ def check_multiple_layouts(page):
     check_policy_replay(page)
     expect(page.locator("#policy-evaluation")).to_contain_text("Offset cross-aisle (unseen in training)")
     expect(page.locator("#policy-evaluation")).to_contain_text("2 across orders with full-charge starts")
+    scenario = "Offset cross-aisle · refill order · full starting charge"
+    expect(page.locator("#trace-title")).to_contain_text(scenario)
+    policy_title = page.locator("#trace-title").inner_text()
     page.locator("#reference").click()
-    expect(page.locator("#trace-title")).to_contain_text("Offset cross-aisle")
+    expect(page.locator("#trace-title")).to_contain_text(f"Fastest route · {scenario}")
     expect(page.locator("#trace-limit")).to_have_text("0 / 17")
+    page.get_by_role("button", name="Back to policy replay").click()
+    expect(page.locator("#floor-heading")).to_have_text("Trained policy replay")
+    expect(page.locator("#trace-title")).to_have_text(policy_title)
     choose_setting(page, "evaluation-floor", "parallel")
     expect(page.locator("#reference")).to_be_hidden()
     check_policy_replay(page)
@@ -763,15 +766,13 @@ def check_browser(url, channel):
                     expect(scrubber).to_have_value(scrubber.get_attribute("max"))
                     expect(cumulative).to_have_text(reward)
                     expect(page.locator("#jump-outcome-status")).to_have_text(re.compile(r".+ at tick \d+\."))
-                    page.locator("#warehouse-preview").press("Enter")
-                    expect(cumulative).to_have_text("0")
-                    expect(selected).to_be_focused()
-                    expect(page.locator("#curve-selection")).to_be_hidden()
                     check_policy_replay(page)
+                    expect(cumulative).to_have_text("0")
+                    expect(page.locator("#curve-selection")).to_be_hidden()
                     expect(page.locator("#policy-evaluation")).to_contain_text("1 across the static floor")
                     expect(selected).to_have_attribute("aria-pressed", "false")
                     page.locator("#reference").click()
-                    expect(page.locator("#trace-title")).to_contain_text("Fastest route")
+                    expect(page.locator("#trace-title")).to_contain_text("Fastest route · static floor")
                     expect(page.locator("#trace-limit")).to_have_text("0 / 7")
                     records = exported_episodes(page)
                     assert not {"profile", "traffic", "phase", "exposures", "exposure_cost", "reward_exposure"} & records[0].keys()
@@ -781,7 +782,7 @@ def check_browser(url, channel):
                 map_key.click()
                 expect(page.locator("#map-key-reference")).to_be_visible()
                 map_key.click()
-                page.locator("#warehouse-preview").click()
+                page.locator("#map").scroll_into_view_if_needed()
                 page.set_viewport_size({"width": 390, "height": 740})
                 expect(page.locator("#map")).to_be_in_viewport(ratio=1)
                 expect(page.locator("#open-episodes")).to_be_in_viewport(ratio=0.95)
