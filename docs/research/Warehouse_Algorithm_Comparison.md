@@ -1,5 +1,7 @@
 # Warehouse algorithm comparison
 
+> Historical record: this document reports pre–December 7, 2026 simulator revisions. The current dashboard uses the foundation-aligned one-way V0 mission, 50-unit V2–V7 batteries, full-charge standard runs, and explicit low-charge and warm-start choices. Do not treat the counts below as confirmation for the current configuration.
+
 ## November 26, 2026 matched tabular and guide checks
 
 The report compares learning methods within each warehouse phase. The V1–V3 runs test whether the SARSA update changes performance when the observation, action mask, reward and training budget match the recorded Q-learning experiments. The V4–V5 checks run the simulator's distance guide as a deterministic policy to measure how far the geometry and traffic rules can take it on their own.

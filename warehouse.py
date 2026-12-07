@@ -26,10 +26,9 @@ PACKING_STATION = (7, 5)
 ENERGY_SCALE = 10
 MOVE_ENERGY = 10
 IDLE_ENERGY = 2
-BATTERY_CAPACITY = 140
-PACKING_BATTERY_CAPACITY = 160
-CHARGE_RATE = 10
-BATTERY_STARTS = {"low": 120, "full": BATTERY_CAPACITY}
+BATTERY_CAPACITY = 50 * ENERGY_SCALE
+CHARGE_RATE = ENERGY_SCALE
+BATTERY_STARTS = {"full": BATTERY_CAPACITY, "low": 12 * ENERGY_SCALE}
 PICK_BAYS = {
     "CARTON": ("A", (2, 2)),
     "REFILL": ("B", (7, 8)),
@@ -170,12 +169,12 @@ class Warehouse:
             raise ValueError("Choose a supported starting charge.")
         if packing and order is None:
             raise ValueError("Packing requires a stocked-rack order.")
-        if round_trip is not None and round_trip is not (order is None):
-            raise ValueError("Navigation requires a return home. Stocked orders finish at the dock.")
+        if round_trip is not None and (type(round_trip) is not bool or (round_trip and order is not None)):
+            raise ValueError("Only navigation supports a return home.")
         self.position = self.floor.start
         self.tick = 0
         self.outcome = "running"
-        self.round_trip = order is None
+        self.round_trip = bool(round_trip)
         self.delivery_tick = None
         self.order = order
         self.cargo = None
@@ -183,10 +182,8 @@ class Warehouse:
         self.packing = packing
         self.pack_tick = None
         self.battery_case = battery_case
-        self.battery_capacity = PACKING_BATTERY_CAPACITY if packing else BATTERY_CAPACITY
-        self.initial_charge = None if battery_case is None else (
-            BATTERY_STARTS[battery_case] + self.battery_capacity - BATTERY_CAPACITY
-        )
+        self.battery_capacity = BATTERY_CAPACITY
+        self.initial_charge = BATTERY_STARTS.get(battery_case)
         self.charge = self.initial_charge
         self.charge_ticks = 0
         self.charge_added = 0
@@ -352,6 +349,7 @@ class SharedWarehouse(Warehouse):
         super().__init__(order=order, battery_case=battery_case, packing=True)
         self.release_tick = release_tick
         self.script_index = 0
+        self.script_charge = BATTERY_CAPACITY
         self.script_action = None
         self.decision = AisleDecision()
         self.primary_denials = self.scripted_denials = self.stall_ticks = 0
@@ -406,6 +404,7 @@ class SharedWarehouse(Warehouse):
         event = super()._step(action, denied=self.decision.primary_denied)
         if not self.decision.scripted_denied:
             self.script_index = next_index
+        self.script_charge -= IDLE_ENERGY if self.scripted_robot == scripted else MOVE_ENERGY
         self.primary_denials += self.decision.primary_denied
         self.scripted_denials += self.decision.scripted_denied
         self.stall_ticks += bool(self.decision.conflict and self.position == primary and self.scripted_robot == scripted)
@@ -416,6 +415,7 @@ class SharedWarehouse(Warehouse):
             **super().frame(event, rewards),
             **self.traffic_summary(),
             "scripted_robot": self.scripted_robot,
+            "script_charge": self.script_charge / ENERGY_SCALE,
             "script_action": self.script_action,
             "conflict": self.decision.conflict,
             "primary_denied": self.decision.primary_denied,
@@ -483,7 +483,7 @@ def reference_trace(round_trip, order=None, battery_case=None, *,
 
 
 def demo_route(order=None, battery_case=None, *, packing=False, layout=ORIGINAL_LAYOUT):
-    return reference_trace(order is None, order, battery_case, packing=packing, layout=layout)
+    return reference_trace(False, order, battery_case, packing=packing, layout=layout)
 
 
 def shared_aisle_previews():
@@ -541,7 +541,7 @@ class TrainingRun:
     def __init__(self, *, episodes, seed, algorithm, round_trip=None,
                  environment="navigation", warm_start=False, alpha=None, gamma=None, epsilon_min=None,
                  decay_fraction=None, initial_q=None, packing_practice=False, layout_training="original",
-                 reward_weights=None):
+                 battery_protocol="full", reward_weights=None):
         if environment not in self.environments:
             raise ValueError("Choose a supported warehouse environment.")
         if not isinstance(algorithm, str) or algorithm not in AGENTS:
@@ -550,14 +550,18 @@ class TrainingRun:
         self.shared_aisles = environment == "shared_aisles"
         self.uses_layout_observation = environment != "navigation" and algorithm == "dqn"
         navigation = environment == "navigation"
-        if round_trip is not None and round_trip is not navigation:
-            raise ValueError("Navigation requires a return home. Stocked orders finish at the dock.")
+        if round_trip is not None and (type(round_trip) is not bool or (round_trip and not navigation)):
+            raise ValueError("Only navigation supports a return home.")
         if layout_training not in ("original", "mixed") or (layout_training == "mixed" and not self.multiple_layouts):
             raise ValueError("Mixed-layout training is available in Multiple layouts.")
         self.packing = environment == "pack_and_stage" or self.multiple_layouts or self.shared_aisles
         if packing_practice and environment != "pack_and_stage":
             raise ValueError("Packing practice applies to the Pack and stage environment.")
         battery_enabled = (self.packing or environment == "charging_dock") and not packing_practice
+        if not isinstance(battery_protocol, str) or battery_protocol not in BATTERY_STARTS:
+            raise ValueError("Choose a supported starting-charge protocol.")
+        if not battery_enabled and battery_protocol != "full":
+            raise ValueError("Low-charge trials require a battery-enabled environment.")
         if type(warm_start) is not bool or (
             warm_start and (environment not in ("charging_dock", "pack_and_stage") or not battery_enabled
                             or algorithm not in TABULAR_DEFAULTS)
@@ -570,11 +574,11 @@ class TrainingRun:
         if reward_weights is not None:
             self.reward_weights = reward_weights
         self.algorithm = algorithm
-        self.round_trip = navigation
+        self.round_trip = bool(round_trip)
         self.random = Random(seed)
         self.order_choices = tuple(PICK_BAYS) if environment != "navigation" else (None,)
         self.orders = Random(seed ^ 0xA11D)
-        self.battery_choices = tuple(BATTERY_STARTS) if battery_enabled else (None,)
+        self.battery_choices = (battery_protocol,) if battery_enabled else (None,)
         self.batteries = Random(seed ^ 0xBA77)
         self.layouts = Random(seed ^ 0xF100)
         self.releases = Random(seed ^ 0xA152)
@@ -614,7 +618,7 @@ class TrainingRun:
             self.agent.values.update({
                 (*key, charge): values.copy()
                 for key, values in warmup.agent.values.items()
-                for charge in range((PACKING_BATTERY_CAPACITY if self.packing else BATTERY_CAPACITY) + 1)
+                for charge in range(BATTERY_CAPACITY + 1)
             })
 
     def _warehouse(self, order, battery_case, layout, release_tick):
@@ -743,6 +747,8 @@ class TrainingRun:
                 for release_tick in self.release_choices]
 
     def reference(self, order=None, battery_case=None, *, layout=ORIGINAL_LAYOUT, release_tick=None):
+        if battery_case is None:
+            battery_case = self.battery_choices[0]
         if release_tick is None:
             release_tick = self.release_choices[-1]
         if release_tick not in self.release_choices:

@@ -68,7 +68,7 @@ Publish to the existing Warehouse RL Lab Site whenever a task changes the hosted
 
 ## Watch a training run
 
-1. Open **Configure** to select an **Environment** from V0 to V7, choose a learner, and adjust **Reward weights** and **Advanced hyperparameters**. The default run trains Q-learning to deliver a parcel and return home on the static V0 floor. In V4, **Preview floor** shows the original floor, parallel aisles, and offset cross-aisle.
+1. Open **Configure** to select an **Environment** from V0 to V7, choose a learner, and adjust **Reward weights** and **Advanced hyperparameters**. The default run trains Q-learning to deliver the loaded V0 parcel to the dock on the static floor. From V2 onward, standard runs start with a full 50-unit battery per AMR. Select **Charging trial · 12 units** in V2–V6 to test a lower starting charge for the learning robots. In V4, **Preview floor** shows the original floor, parallel aisles, and offset cross-aisle.
 2. Use **Saved configurations** to name a setup and save it for the selected phase. Load it to restore the training settings, reward weights, learner hyperparameters, and grid sampling for the next run. Saved setups stay in the browser profile for that dashboard address.
 3. Start training from the top bar. Each new run follows the latest recorded trace. Scrub, pause playback, or select an episode to hold the current view. **Tick reward** shows the current transition’s reward. **Cumulative reward** sums the rewards through the displayed tick. **Show latest** resumes following the training trace.
 4. Use **Route maps** to watch up to ten recorded episodes together. The default grid samples every 10 episodes and starts a new group every 100. The grid repeats a group while the next group trains, and the final group plays once. **Pause grid** holds the thumbnails in place. **Grid sampling** settings apply to the next run.
@@ -85,7 +85,7 @@ The completion rate and mean return show the latest 25 training episodes, or all
 
 The dashboard shows `N/A` and the CSV leaves ε blank for methods without ε-greedy exploration.
 
-All six learners are available in V0–V7. V6 and V7 train a separate learner per AMR using local observations, legal actions, and the team reward. V2 and V3 automatically allocate the first half of Q-learning and SARSA training to practice. The [phase log](research/Warehouse_Phase_Log.md) records the earlier IPPO and MAPPO pilots.
+All six learners are available in V0–V7. V6 and V7 train a separate learner per AMR using local observations, legal actions, and the team reward. In V2 and V3, Q-learning and SARSA can start from scratch or use the explicit **Practice, then transfer policy** option; the exported CSV records the selected setting and pretraining budget. The [phase log](research/Warehouse_Phase_Log.md) records the earlier IPPO and MAPPO pilots.
 
 ## Warehouse simulator
 

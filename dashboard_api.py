@@ -2,7 +2,10 @@ from dataclasses import asdict, replace
 from uuid import uuid4
 
 from agents import FleetPPOSettings
-from fleet import FLEET_CASES, FLEET_CHARGERS, FLEET_Q_LEARNING_DEFAULTS, FleetRun, fleet_reference
+from fleet import (
+    FLEET_CASES, FLEET_CHARGERS, FLEET_Q_LEARNING_DEFAULTS, FLEET_STANDARD_CASES,
+    FleetRun, fleet_reference,
+)
 from fulfillment import CASES as SHIFT_CASES, CELLS as SHIFT_CELLS, QUEUE_BAYS, FulfillmentRun, fulfillment_reference
 from warehouse import (
     AGENTS, BATTERY_CAPACITY, BATTERY_STARTS, CHARGER, DOCK, ENERGY_SCALE, EXPLORATION_DEFAULTS,
@@ -59,9 +62,10 @@ def warehouse_payload():
                 for environment in (*TrainingRun.environments, FleetRun.environment, FulfillmentRun.environment)
             },
         },
-        "round_trip_demo": demo_route(),
+        "navigation_demo": demo_route(),
         "pick_bays": PICK_BAYS, "stocked_racks_demo": demo_route(order="CARTON"),
         "charger": CHARGER, "battery_capacity": BATTERY_CAPACITY / ENERGY_SCALE,
+        "battery_starts": {case: charge / ENERGY_SCALE for case, charge in BATTERY_STARTS.items()},
         "charging_demos": {case: demo_route(order="CARTON", battery_case=case) for case in BATTERY_STARTS},
         "packing_station": PACKING_STATION,
         "packing_demos": {
@@ -83,7 +87,10 @@ def warehouse_payload():
             "parking": REPLENISHMENT_ROUTE[0], "replenishment_bay": REPLENISHMENT_ROUTE[REPLENISHMENT_STEP],
             "previews": shared_aisle_previews(),
         },
-        "fleet": {"chargers": FLEET_CHARGERS, "cases": FLEET_CASES, "preview": fleet_reference(*FLEET_CASES[0])},
+        "fleet": {
+            "chargers": FLEET_CHARGERS, "cases": FLEET_CASES,
+            "preview": fleet_reference(*FLEET_STANDARD_CASES[0]),
+        },
         "fulfillment": {
             "queue_bays": QUEUE_BAYS, "cases": SHIFT_CASES,
             "floor": {
@@ -126,14 +133,23 @@ def training_config(payload):
         raise ValueError("The forklift patrol has been removed. Select an environment to configure AMR traffic.")
     if "profile" in payload or "exposure_cost" in payload:
         raise ValueError("Use the environment's reward weights or pass explicit reward_weights.")
-    round_trip = environment == "navigation"
-    if payload.get("round_trip", round_trip) is not round_trip:
+    if payload.get("round_trip", False) is not False:
         raise ValueError("The selected environment has a fixed mission.")
     config = {
         "episodes": episodes, "seed": seed, "algorithm": algorithm,
-        "round_trip": round_trip, "environment": environment,
+        "round_trip": False, "environment": environment,
         "reward_weights": resolve_reward_weights(payload, run_type_for(environment).reward_weights),
     }
+    battery_protocol_environments = {
+        "charging_dock", "pack_and_stage", "multiple_layouts", "shared_aisles", FleetRun.environment,
+    }
+    if environment in battery_protocol_environments:
+        battery_protocol = payload.get("battery_protocol", "full")
+        if battery_protocol not in ("full", "low"):
+            raise ValueError("Choose the full-charge standard run or the low-charge trial.")
+        config["battery_protocol"] = battery_protocol
+    elif "battery_protocol" in payload:
+        raise ValueError("Starting-charge protocols are unavailable in this environment.")
     if environment in ("charging_dock", "pack_and_stage") or "warm_start" in payload:
         config["warm_start"] = payload.get("warm_start", False)
     if environment == "multiple_layouts" or "layout_training" in payload:
@@ -164,6 +180,9 @@ class DashboardSession:
             run_type = run_type_for(config["environment"])
             self.run = run_type(**config)
             config["reward_weights"] = asdict(self.run.reward_weights)
+            if config["environment"] in ("charging_dock", "pack_and_stage", "multiple_layouts", "shared_aisles",
+                                         FleetRun.environment, FulfillmentRun.environment):
+                config["battery_capacity"] = BATTERY_CAPACITY / ENERGY_SCALE
             self.run_id = uuid4().hex
             self.last_batch = None
             if config["environment"] in ("charging_dock", "pack_and_stage"):
