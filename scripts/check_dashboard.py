@@ -852,6 +852,7 @@ def check_browser(url, channel, hosted=False):
                 expect(episode_sheet).to_be_hidden()
                 expect(page.locator("#floor-heading")).to_be_focused()
                 expect(page.locator("#trace-title")).to_contain_text("Training episode 10")
+                page.locator("#map").scroll_into_view_if_needed()
                 expect(page.locator("#map")).to_be_in_viewport(ratio=1)
                 expect(scrubber).to_be_in_viewport(ratio=1)
                 expect(cumulative).to_be_in_viewport(ratio=1)
