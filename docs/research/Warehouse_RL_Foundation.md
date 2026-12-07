@@ -1,5 +1,7 @@
 # Warehouse RL Lab Foundation
 
+> **Status: design baseline.** This document defines intended research terms and phases. It is not evidence that the current dashboard or simulator behaves as described. Review it against the frozen source and record the approved configuration in a new study's evidence folder before a rerun.
+
 ## Central research question
 
 How can machine learning help autonomous mobile robots fulfill orders reliably and efficiently as warehouse workflows become more complex?
@@ -111,7 +113,7 @@ From V2 onward, use a battery capacity of **50 synthetic energy units per AMR**.
 | **State** | Track each robot’s position, assigned order, load, charge, service progress, and nearby robot occupancy. |
 | **Action** | Each robot acts once per tick. Apply the V5 resolver with the second robot taking the former scripted robot’s priority. A robot leaves the shared floor after staging its order. |
 | **Reward** | Give the team credit for each staged order. Sum configured operating costs across active robots. |
-| **Policy** | Compare independent and centralized-critic training with local action selection during evaluation. Use a joint routing reference and track both order completion and stalls. |
+| **Policy** | Compare independently trained local policies with local action selection during evaluation. Use a joint routing reference and track both order completion and stalls. A centralized-critic comparison remains future work. |
 
 ## V7 Continuous fulfillment
 

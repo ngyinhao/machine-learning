@@ -4,11 +4,25 @@ A research project on how reinforcement learning helps warehouse robots fulfill 
 
 ## Documentation
 
-- **Research report** — [Markdown source](report/Warehouse_RL_Lab_Report.md), [study evidence](report/evidence/README.md), and [previous Word export](report/Warehouse_RL_Lab_Report_Pandoc.docx).
+- **Research report** — [archived December 2026 Markdown report](report/Warehouse_RL_Lab_Report.md), [study evidence registry](report/evidence/README.md), and [previous Word export](report/Warehouse_RL_Lab_Report_Pandoc.docx).
 - **Product and dashboard** — [product brief](PRODUCT.md) and [dashboard design](DESIGN.md).
-- **Research and experiments** — [project ideas](research/Reinforcement_Learning_Project_Ideas.md), [warehouse environment and experiment plan](research/Warehouse_Environment_Design.md), [reward-design research](research/Warehouse_Reward_Design_Research.md), [algorithm comparison](research/Warehouse_Algorithm_Comparison.md), and [learner tuning record](research/Warehouse_Algorithm_Comparison.md#learner-tuning-record).
+- **Research and experiments** — [research-record status](research/README.md), [project ideas](research/Reinforcement_Learning_Project_Ideas.md), [warehouse environment and experiment plan](research/Warehouse_Environment_Design.md), [reward-design research](research/Warehouse_Reward_Design_Research.md), [algorithm comparison](research/Warehouse_Algorithm_Comparison.md), and [learner tuning record](research/Warehouse_Algorithm_Comparison.md#learner-tuning-record).
 - **Warehouse expansion** — [project foundation](research/Warehouse_RL_Foundation.md), [environment and training roadmap](research/Warehouse_Environment_Roadmap.md), and [phase implementation, results and review checks](research/Warehouse_Phase_Log.md).
 - **Dashboard verification** — [episode grid timing check](research/Episode_Grid_Timing.md).
+
+## Evidence and report lifecycle
+
+The December 2026 report and its evidence folders are an **archived pilot study**. They explain and preserve the results for the simulator releases recorded in their provenance notes. They do not prove the behavior of a later dashboard, a later simulator configuration, or a future rerun.
+
+For a new report:
+
+1. Create a new dated folder under `docs/report/evidence/` using the [study protocol template](report/evidence/STUDY_PROTOCOL_TEMPLATE.md) and [manifest template](report/evidence/STUDY_MANIFEST_TEMPLATE.json).
+2. Freeze the source commit, build, environment rules, reward weights, learner settings, seeds, and evaluation cases before collecting results. Store configurations in the new evidence folder; browser-local saved configurations are not sufficient evidence.
+3. Save raw training exports, frozen-policy evaluations, workflow checks, and the commands that generated them. Generate figures and tables from those raw files.
+4. Record local and hosted smoke-check results and, when the hosted dashboard is used, the deployed Site source commit, release/version, URL, and verification time.
+5. Use only that new evidence folder for the new report's results, figures, tables, and conclusions. Prior evidence may appear only as explicitly labelled historical or pilot context.
+
+Before publishing, complete [the report evidence checklist](report/evidence/REPORT_EVIDENCE_CHECKLIST.md). A current-behavior claim without a matching frozen manifest and raw evidence is incomplete.
 
 ## Export the report
 
@@ -70,7 +84,7 @@ Publish to the existing Warehouse RL Lab Site whenever a task changes the hosted
 
 ## Watch a training run
 
-1. Open **Configure** to select an **Environment** from V0 to V7, choose a learner, and adjust **Reward weights** and **Advanced hyperparameters**. The default run trains Q-learning to deliver a parcel and return home on the static V0 floor. In V4, **Preview floor** shows the original floor, parallel aisles, and offset cross-aisle.
+1. Open **Configure** to select an **Environment** from V0 to V7, choose a learner, and adjust **Reward weights** and **Advanced hyperparameters**. The default run trains Q-learning to deliver the loaded V0 parcel to the dock on the static floor. From V2 onward, standard runs start with a full 50-unit battery per AMR. Select **Charging trial · 12 units** in V2–V6 to test a lower starting charge for the learning robots. In V4, **Preview floor** shows the original floor, parallel aisles, and offset cross-aisle.
 2. Use **Saved configurations** to name a setup and save it for the selected phase. Load it to restore the training settings, reward weights, learner hyperparameters, and grid sampling for the next run. Saved setups stay in the browser profile for that dashboard address.
 3. Start training from the top bar. Each new run follows the latest recorded trace. Scrub, pause playback, or select an episode to hold the current view. **Tick reward** shows the current transition’s reward. **Cumulative reward** sums the rewards through the displayed tick. **Show latest** resumes following the training trace.
 4. Use **Route maps** to watch up to ten recorded episodes together. The default grid samples every 10 episodes and starts a new group every 100. The grid repeats a group while the next group trains, and the final group plays once. **Pause grid** holds the thumbnails in place. **Grid sampling** settings apply to the next run.
@@ -87,7 +101,7 @@ The completion rate and mean return show the latest 25 training episodes, or all
 
 The dashboard shows `N/A` and the CSV leaves ε blank for methods without ε-greedy exploration.
 
-All six learners are available in V0–V7. V6 and V7 train a separate learner per AMR using local observations, legal actions, and the team reward. V2 and V3 automatically allocate the first half of Q-learning and SARSA training to practice. The [phase log](research/Warehouse_Phase_Log.md) records the earlier IPPO and MAPPO pilots.
+All six learners are available in V0–V7. V6 and V7 train a separate learner per AMR using local observations, legal actions, and the team reward. In V2 and V3, Q-learning and SARSA can start from scratch or use the explicit **Practice, then transfer policy** option; the exported CSV records the selected setting and pretraining budget. The [phase log](research/Warehouse_Phase_Log.md) records the earlier IPPO and MAPPO pilots.
 
 ## Warehouse simulator
 
