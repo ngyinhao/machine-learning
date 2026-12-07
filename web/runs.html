@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Browse completed Warehouse RL Lab runs saved for future review and Factory Display playback.">
+  <title>Saved runs · Warehouse RL Lab</title>
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/runs.css">
+  <script src="/runs.js" defer></script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="shell library-topbar">
+      <a class="brand" href="/"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span> Warehouse RL Lab</a>
+      <nav class="workspace-nav" aria-label="Site navigation">
+        <a href="/">Factory Display</a>
+        <a href="/train/">Train</a>
+        <a href="/runs.html" aria-current="page">Saved Runs</a>
+      </nav>
+    </div>
+  </header>
+  <main class="library-shell">
+    <header class="library-heading">
+      <div>
+        <h1>Saved runs</h1>
+        <p>Completed training results and their captured replays stay available here for review and presentation.</p>
+      </div>
+      <a class="site-link" href="/train/">Train a new run</a>
+    </header>
+    <p id="library-status" class="library-status" role="status">Loading saved runs…</p>
+    <section class="run-list" aria-labelledby="run-list-heading">
+      <h2 id="run-list-heading">Run library</h2>
+      <div class="run-table-wrap">
+        <table id="run-table">
+          <thead>
+            <tr><th scope="col">Name</th><th scope="col">Phase</th><th scope="col">Learner</th><th scope="col">Episodes</th><th scope="col">Saved</th><th scope="col"><span class="sr-only">Open</span></th></tr>
+          </thead>
+          <tbody id="run-rows"></tbody>
+        </table>
+      </div>
+    </section>
+    <section id="run-detail" class="run-detail" aria-live="polite" hidden>
+      <div class="detail-heading">
+        <div><h2 id="detail-name"></h2><p id="detail-meta"></p></div>
+        <a id="detail-factory" class="site-link" href="">Open in Factory Display</a>
+      </div>
+      <dl id="detail-metrics" class="detail-metrics"></dl>
+      <p id="detail-notes" hidden></p>
+      <section class="saved-curve" aria-labelledby="detail-curve-heading">
+        <h3 id="detail-curve-heading">Learning curve</h3>
+        <canvas id="detail-curve" width="960" height="224" role="img" aria-label="Training return by episode"></canvas>
+        <p id="detail-curve-caption"></p>
+      </section>
+      <div class="detail-columns">
+        <section aria-labelledby="detail-settings-heading">
+          <h3 id="detail-settings-heading">Run settings</h3>
+          <dl id="detail-settings" class="setting-list"></dl>
+        </section>
+        <section aria-labelledby="detail-outcomes-heading">
+          <h3 id="detail-outcomes-heading">Recent outcomes</h3>
+          <ol id="detail-outcomes" class="outcome-list"></ol>
+        </section>
+      </div>
+      <section id="detail-evaluation" class="saved-evaluation" aria-labelledby="detail-evaluation-heading" hidden>
+        <h3 id="detail-evaluation-heading">Policy evaluation</h3>
+        <p id="detail-replay-summary"></p>
+        <div class="run-table-wrap">
+          <table>
+            <thead><tr><th scope="col">Trial</th><th scope="col">Scenario</th><th scope="col">Outcome</th><th scope="col">Ticks</th><th scope="col">Orders staged</th></tr></thead>
+            <tbody id="detail-trials"></tbody>
+          </table>
+        </div>
+      </section>
+    </section>
+  </main>
+</body>
+</html>

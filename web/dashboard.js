@@ -55,7 +55,22 @@ const hasShift = (environment) => environment === "continuous_fulfillment";
 const hasFleet = (environment) => environment === "two_learning_robots" || hasShift(environment);
 const hasPacking = (environment) => environment === "pack_and_stage" || hasLayouts(environment) || hasSharedAisles(environment);
 const hasBattery = (environment) => environment === "charging_dock" || hasPacking(environment);
+const usesBatteryProtocol = (environment) => hasBattery(environment) || environment === "two_learning_robots";
+const selectedBatteryProtocols = new Map();
+const selectedTrainingStarts = new Map();
+const batteryStatusText = (charge, capacity) =>
+  `Battery ${number(charge)} / ${number(capacity)} units (${number(100 * charge / capacity, 0)}%)`;
 const layoutSuffix = (result) => result.layout ? ` · ${floorPlan(result.layout).name}` : "";
+const replayScenario = (result) => {
+  if (hasFleet(runConfig?.environment)) return byId("fleet-case").selectedOptions[0].text;
+  const parts = [
+    result.layout && floorPlan(result.layout).name,
+    result.order && `${result.order.toLowerCase()} order`,
+    result.battery_case && `${result.battery_case} starting charge`,
+    result.release_tick != null && `replenishment at tick ${result.release_tick}`,
+  ].filter(Boolean);
+  return parts.length ? parts.join(" · ") : "static floor";
+};
 const trainingTraceLabel = (result) => `Training episode ${number(result.episode, 0)} · ${outcomeLabel(result)}${layoutSuffix(result)} · Return ${signed(result.reward)}`;
 const completed = (result) => result?.outcome === "delivered" || result?.outcome === "returned";
 const episodeGrid = new EpisodeGrid({
@@ -94,7 +109,7 @@ let hyperparameterSchema;
 let runId;
 let runConfig;
 let tunedEvaluation;
-let referenceTrace;
+let replayComparison;
 let total = byId("episodes").valueAsNumber;
 let status = "Loading";
 let pending = false;
@@ -162,6 +177,113 @@ async function request(path, body) {
   const data = await response.json();
   if (!response.ok) throw new Error(data.error || "The dashboard request failed.");
   return data;
+}
+
+async function runLibraryRequest(path, body) {
+  const response = await fetch(path, body === undefined ? undefined : {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || "The saved-run request failed.");
+  return data;
+}
+
+function configuredReplayPayload() {
+  return {
+    run_id: runId,
+    ...(hasLayouts(runConfig.environment) && { layout: byId("evaluation-floor").value }),
+    ...(hasFleet(runConfig.environment) && {
+      fleet_case: Number(byId("fleet-case").value), policy_mode: byId("fleet-policy-mode").value,
+    }),
+  };
+}
+
+function archiveFloor(replay) {
+  if (hasShift(runConfig.environment)) return world.fulfillment.floor;
+  const layout = replay.result.layout;
+  if (layout && world.floor_plans[layout]) return world.floor_plans[layout];
+  return {
+    name: "Original",
+    cells: world.layout,
+    charger: world.start,
+    dock: world.dock,
+    packing_station: world.packing_station,
+    pick_bays: world.pick_bays,
+  };
+}
+
+function runArchive(name, replay, provenance) {
+  const successes = history.filter(completed).length;
+  const totalReturn = history.reduce((sum, episode) => sum + episode.reward, 0);
+  return {
+    schema_version: 1,
+    kind: "warehouse-rl-lab-run",
+    run_id: runId,
+    name,
+    notes: byId("run-notes").value.trim(),
+    provenance,
+    config: runConfig,
+    summary: {
+      episodes: history.length,
+      successes,
+      completion_rate: history.length ? successes / history.length : 0,
+      mean_return: history.length ? totalReturn / history.length : 0,
+      last_episode: history.at(-1),
+    },
+    history,
+    replay: {
+      result: replay.result,
+      evaluation: replay.evaluation,
+      reference: replay.reference,
+      frames: replay.frames,
+      seen_in_training: replay.seen_in_training,
+      policy_mode: hasFleet(runConfig.environment) ? byId("fleet-policy-mode").value : "greedy",
+    },
+    factory: {
+      floor: archiveFloor(replay),
+      chargers: hasFleet(runConfig.environment) ? world.fleet.chargers : [],
+      queue: hasShift(runConfig.environment) ? world.fulfillment.queue_bays : [],
+      title: `${byId("environment").querySelector(`[value="${runConfig.environment}"]`).text} · ${byId("algorithm").querySelector(`[value="${runConfig.algorithm}"]`).text}`,
+    },
+  };
+}
+
+function setRunSaveStatus(message, runId = "") {
+  const status = byId("run-save-status");
+  status.replaceChildren(message);
+  if (!runId) return;
+  const link = document.createElement("a");
+  link.href = `/?run=${encodeURIComponent(runId)}`;
+  link.textContent = "Open in Factory Display";
+  status.append(" ", link);
+}
+
+async function saveCompletedRun() {
+  if (status !== "Complete" || pending || !runConfig) return;
+  const name = byId("run-name").value.trim();
+  if (!name) {
+    setRunSaveStatus("Enter a name for this completed run.");
+    byId("run-name").focus();
+    return;
+  }
+  pending = true;
+  refreshControls();
+  setRunSaveStatus("Capturing the replay and saving the result…");
+  try {
+    const [replay, provenance] = await Promise.all([
+      request("replay", configuredReplayPayload()),
+      runLibraryRequest("/provenance.json"),
+    ]);
+    const saved = await runLibraryRequest("/api/runs", { archive: runArchive(name, replay, provenance) });
+    setRunSaveStatus(`Saved “${saved.name}”.`, saved.id);
+  } catch (error) {
+    setRunSaveStatus(`Could not save this run. ${error.message}`);
+  } finally {
+    pending = false;
+    refreshControls();
+  }
 }
 
 function hyperparameterKey() {
@@ -256,9 +378,9 @@ function usesWarmStart(environment, algorithm) {
 function updateEnvironmentNote(environment, algorithm) {
   const note = byId("environment-note");
   const environmentNotes = {
-    navigation: "Deliver the parcel to the dock and return home within 100 ticks.",
+    navigation: "Deliver the loaded parcel to the dock within 100 ticks.",
     stocked_racks: "Wait at the requested bay to load the tote, then deliver to the dock.",
-    charging_dock: "Wait at the charging dock to recharge. Training uses both starting charges.",
+    charging_dock: "Wait at the charging dock to recharge.",
     pack_and_stage: "Pick the item, wait at the packing station, then take the carton to outbound staging.",
     multiple_layouts: "Train on one or two floors. The offset cross-aisle is reserved for frozen-policy evaluation.",
     shared_aisles: "A scripted AMR replenishes a bay and returns to parking while the learning AMR handles the order.",
@@ -270,7 +392,9 @@ function updateEnvironmentNote(environment, algorithm) {
     pack_and_stage: "The first half of training runs without battery limits.",
   };
   note.textContent = environmentNotes[environment] ?? "";
-  if (usesWarmStart(environment, algorithm)) note.textContent += ` ${practiceNotes[environment]}`;
+  if (usesWarmStart(environment, algorithm) && byId("warm-start").value === "warm") {
+    note.textContent += ` ${practiceNotes[environment]}`;
+  }
 }
 
 function updateEnvironmentSettings() {
@@ -280,8 +404,13 @@ function updateEnvironmentSettings() {
   const shared = hasSharedAisles(environment);
   const defaultAlgorithm = layouts || shared ? "dqn" : "q_learning";
   byId("algorithm").value = selectedAlgorithms.get(environment) ?? defaultAlgorithm;
+  byId("battery-protocol").value = selectedBatteryProtocols.get(environment) ?? "full";
+  byId("warm-start").value = selectedTrainingStarts.get(environment) ?? "scratch";
+  if (usesBatteryProtocol(environment)) byId("charge-preview").value = byId("battery-protocol").value;
   updateEnvironmentNote(environment, byId("algorithm").value);
   byId("layout-training-setting").hidden = !layouts;
+  byId("battery-protocol-setting").hidden = !usesBatteryProtocol(environment);
+  byId("warm-start-setting").hidden = !usesWarmStart(environment, byId("algorithm").value);
   byId("charge-preview-setting").hidden = !charging || (shared && byId("aisle-preview").value !== "carton");
   byId("preview-floor-setting").hidden = !layouts;
   byId("aisle-preview-setting").hidden = !shared;
@@ -322,8 +451,11 @@ function refreshControls() {
   byId("pause").disabled = paused && pending;
   setLabeledIcon(byId("pause"), paused ? "Resume" : "Pause", paused ? "play" : "pause");
   byId("replay").disabled = pending || running || !history.length;
-  byId("warehouse-preview").disabled = !world;
   byId("export").disabled = !history.length;
+  byId("run-archive").hidden = status !== "Complete";
+  byId("run-name").disabled = pending || status !== "Complete";
+  byId("run-notes").disabled = pending || status !== "Complete";
+  byId("save-run").disabled = pending || status !== "Complete";
   byId("follow").disabled = !latestTrace;
   const tone = running ? "active" : status === "Complete" ? "success" : "";
   const statusIcon = ({ Training: "dot", Starting: "dot", Paused: "pause",
@@ -349,7 +481,9 @@ function refreshRunSummary() {
 }
 
 function tuningKey(config) {
-  return JSON.stringify([config.environment, config.algorithm, config.seed, config.episodes, config.reward_weights]);
+  return JSON.stringify([
+    config.environment, config.algorithm, config.seed, config.episodes, config.battery_protocol, config.reward_weights,
+  ]);
 }
 
 function tuningChanges(baseline, config) {
@@ -902,7 +1036,7 @@ function describeFleet(frame, location) {
     const [bay] = floorPlan(frame.layout).pick_bays[robot.order] ?? [];
     const job = robot.order ? `${robot.order_id ? `#${robot.order_id} ` : ""}${robot.order} at bay ${bay}` : "Available";
     const action = robot.action ? ` · ${robot.action}` : "";
-    const status = `AMR ${index + 1} · ${job}${action} · ${state} · Battery ${number(robot.charge)}/${number(robot.charge_capacity)} · ${robot.waits} stationary · ${robot.denials} denied`;
+    const status = `AMR ${index + 1} · ${job}${action} · ${state} · ${batteryStatusText(robot.charge, robot.charge_capacity)} · ${robot.waits} stationary · ${robot.denials} denied`;
     byId(index ? "fleet-second-status" : "fleet-first-status").textContent = status;
     return `${status}. ${robot.present ? `At ${location(robot.robot)}. ` : ""}`;
   }).join("");
@@ -991,7 +1125,7 @@ function describeTick() {
     const stage = frame.script_parked ? "Parked" : frame.replenished ? "Returning to parking"
       : tick <= frame.release_tick ? `Waiting to depart after tick ${frame.release_tick}` : "Carrying replenishment tote";
     const request = frame.script_action ? ` · Requested ${frame.script_action.toLowerCase()}` : "";
-    aisleStatus.textContent = `${stage}${request} · Denials ${frame.primary_denials} order / ${frame.scripted_denials} replenishment · Stall ticks ${frame.stall_ticks}`;
+    aisleStatus.textContent = `${stage}${request} · Denials ${frame.primary_denials} order / ${frame.scripted_denials} replenishment · Stall ticks ${frame.stall_ticks} · ${batteryStatusText(frame.script_charge, frame.charge_capacity)}`;
     scripted = ` Replenishment AMR at ${location(frame.scripted_robot)}. ${aisleStatus.textContent}.`;
   }
   const orderStatus = byId("order-status");
@@ -1008,7 +1142,7 @@ function describeTick() {
   batteryStatus.hidden = frame.charge == null;
   let battery = "";
   if (frame.charge != null) {
-    batteryStatus.textContent = `Battery ${number(frame.charge)} / ${number(frame.charge_capacity)} · Charging ticks ${frame.charge_ticks}`;
+    batteryStatus.textContent = `${batteryStatusText(frame.charge, frame.charge_capacity)} · Charging ticks ${frame.charge_ticks}`;
     battery = ` Charging dock at ${location(floor.charger)}. ${batteryStatus.textContent}.`;
   }
   const packing = frame.pack_tick === undefined ? "" :
@@ -1041,7 +1175,6 @@ function setTrace(frames, label, autoplay, duration = 270, mode = "episode", res
   if (!frames?.length) return;
   byId("jump-outcome-status").textContent = "";
   byId("jump-to-outcome").hidden = mode === "preview" || frames.length < 2;
-  byId("warehouse-preview").hidden = mode === "preview";
   player.querySelector(".preview-settings").hidden = mode !== "preview";
   byId("follow").hidden = mode !== "preview" && mode !== "episode";
   if (mode !== "grid") {
@@ -1049,7 +1182,16 @@ function setTrace(frames, label, autoplay, duration = 270, mode = "episode", res
     refreshCurveSelection();
   }
   const evaluation = mode === "policy" || mode === "reference";
-  byId("reference").hidden = mode !== "policy" || !referenceTrace;
+  const comparisonButton = byId("reference");
+  comparisonButton.hidden = !evaluation || !replayComparison?.reference.frames?.length;
+  if (!comparisonButton.hidden) {
+    const reference = replayComparison.reference;
+    setLabeledIcon(
+      comparisonButton,
+      mode === "reference" ? "Back to policy replay" : `Play ${reference.name.toLowerCase()}`,
+      mode === "reference" ? "replay" : "reference",
+    );
+  }
   byId("replay-evaluation").hidden = !evaluation || byId("policy-evaluation").hidden;
   const metrics = byId("selected-episode-metrics");
   metrics.hidden = !result;
@@ -1161,7 +1303,7 @@ function previewMission(environment) {
     return;
   }
   if (hasFleet(environment)) {
-    setTrace(world.fleet.preview, "Joint reference preview · AMR 1 carton · both low charge", false, 270, "preview");
+    setTrace(world.fleet.preview, "Joint reference preview · AMR 1 carton · both full charge", false, 270, "preview");
     return;
   }
   if (hasSharedAisles(environment)) {
@@ -1189,8 +1331,8 @@ function previewMission(environment) {
     return;
   }
   const stocked = environment === "stocked_racks";
-  const frames = stocked ? world.stocked_racks_demo : world.round_trip_demo;
-  const mission = stocked ? "pick and deliver" : "dock and back";
+  const frames = stocked ? world.stocked_racks_demo : world.navigation_demo;
+  const mission = stocked ? "pick and deliver" : "dock delivery";
   previewFrames.add(frames);
   setTrace(frames, `Shortest-path preview · ${mission}`, false, 270, "preview");
 }
@@ -1414,7 +1556,8 @@ setup.addEventListener("submit", async (event) => {
     ...numericFieldValues(hyperparameterFields),
   };
   if (hasLayouts(config.environment)) config.layout_training = byId("layout-training").value;
-  else if (usesWarmStart(config.environment, config.algorithm)) config.warm_start = true;
+  if (usesBatteryProtocol(config.environment)) config.battery_protocol = byId("battery-protocol").value;
+  if (usesWarmStart(config.environment, config.algorithm)) config.warm_start = byId("warm-start").value === "warm";
   const previousStatus = status;
   configDialog.close();
   pending = true;
@@ -1428,11 +1571,13 @@ setup.addEventListener("submit", async (event) => {
     tunedEvaluation = undefined;
     renderTuningResults();
     if (hasFleet(config.environment)) configureFleetCases(config.environment);
-    byId("reference").textContent = hasShift(config.environment) ? "Play dispatch reference" : "Play fastest route";
     history.length = 0;
     averages.length = 0;
     total = runConfig.target_episodes ?? config.episodes;
     latestTrace = null;
+    byId("run-name").value = "";
+    byId("run-notes").value = "";
+    setRunSaveStatus("");
     clearEvaluation();
     status = "Training";
     episodeGrid.reset(total);
@@ -1466,12 +1611,24 @@ byId("algorithm").addEventListener("change", () => {
   const environment = byId("environment").value;
   const algorithm = byId("algorithm").value;
   selectedAlgorithms.set(environment, algorithm);
+  byId("warm-start-setting").hidden = !usesWarmStart(environment, algorithm);
   updateEnvironmentNote(environment, algorithm);
   showHyperparameters();
 });
 byId("environment").addEventListener("change", () => {
+  const environment = byId("environment").value;
   updateEnvironmentSettings();
+  if (traceMode === "preview" || environment !== runConfig?.environment) previewWarehouse();
+});
+byId("battery-protocol").addEventListener("change", () => {
+  const protocol = byId("battery-protocol").value;
+  selectedBatteryProtocols.set(byId("environment").value, protocol);
+  byId("charge-preview").value = protocol;
   if (traceMode === "preview") previewWarehouse();
+});
+byId("warm-start").addEventListener("change", () => {
+  selectedTrainingStarts.set(byId("environment").value, byId("warm-start").value);
+  updateEnvironmentNote(byId("environment").value, byId("algorithm").value);
 });
 byId("charge-preview").addEventListener("change", previewWarehouse);
 byId("preview-floor").addEventListener("change", previewWarehouse);
@@ -1513,18 +1670,12 @@ for (const dialog of [configDialog, analysisSheet]) {
   });
 }
 
-byId("warehouse-preview").addEventListener("click", () => {
-  const selected = episodeGrid.selected && !mobileLayout.matches ? episodeGrid.selectionButton() : byId("floor-heading");
-  previewWarehouse();
-  selected.focus({ preventScroll: true });
-});
-
 function clearEvaluation() {
   byId("policy-evaluation").hidden = true;
   byId("replay-evaluation").hidden = true;
   byId("replay-evaluation").open = false;
   byId("reference").hidden = true;
-  referenceTrace = null;
+  replayComparison = null;
 }
 
 byId("evaluate-tuning").addEventListener("click", async () => {
@@ -1555,7 +1706,8 @@ byId("clear-tuning").addEventListener("click", () => {
 function configureFleetCases(environment) {
   const menu = byId("fleet-case");
   const shift = hasShift(environment);
-  const cases = shift ? world.fulfillment.cases : world.fleet.cases;
+  const cases = shift ? world.fulfillment.cases : world.fleet.cases.filter(([, firstCharge, secondCharge]) =>
+    firstCharge === runConfig.battery_protocol && secondCharge === runConfig.battery_protocol);
   menu.replaceChildren(...cases.map(([first, second, third], index) => new Option(
     shift ? `${workloadLabels[first]} · ${second.toLowerCase()} first` : `AMR 1 ${first.toLowerCase()} · charge ${second} / ${third}`,
     index,
@@ -1563,15 +1715,16 @@ function configureFleetCases(environment) {
   menu.selectedIndex = shift ? 2 : 0;
 }
 
-byId("reference").addEventListener("click", () => {
-  if (!referenceTrace) return;
+function showReplayComparison(mode) {
+  const { frames, title, result } = replayComparison[mode];
   following = false;
   queuedTrace = null;
-  const suffix = hasLayouts(runConfig.environment) ? layoutSuffix(referenceTrace[0]) : "";
-  const label = hasShift(runConfig.environment) ? "Centralized dispatch reference"
-    : hasFleet(runConfig.environment) ? "Fastest joint route" : "Fastest route";
-  setTrace(referenceTrace, `${label}${suffix} · ${referenceTrace.length - 1} ticks`, !motion.matches, 270, "reference");
+  setTrace(frames, title, !motion.matches, 270, mode, result);
   byId("floor-heading").focus({ preventScroll: true });
+}
+
+byId("reference").addEventListener("click", () => {
+  if (replayComparison) showReplayComparison(traceMode === "reference" ? "policy" : "reference");
 });
 
 byId("replay").addEventListener("click", async () => {
@@ -1586,15 +1739,14 @@ byId("replay").addEventListener("click", async () => {
         fleet_case: Number(byId("fleet-case").value), policy_mode: byId("fleet-policy-mode").value,
       }),
     });
-    following = false;
-    queuedTrace = null;
     const result = replay.result;
     const missions = replay.evaluation;
     const successes = missions.filter(completed);
     const fastest = successes.filter((mission) => mission.steps === mission.optimal_steps);
     const shared = result.release_tick != null;
-    const scope = shared ? "orders, starting charges, and release times"
-      : result.battery_case ? "orders and starting charges"
+    const chargeScope = runConfig?.battery_protocol === "low" ? "low-charge" : "full-charge";
+    const scope = shared ? `orders, ${chargeScope} starts, and release times`
+      : result.battery_case ? `orders with ${chargeScope} starts`
       : result.order ? "stocked-rack orders" : "the static floor";
     const evaluation = byId("policy-evaluation");
     const depletions = missions.filter((mission) => mission.outcome === "depleted").length;
@@ -1616,16 +1768,23 @@ byId("replay").addEventListener("click", async () => {
       evaluation.textContent = `${floorSummary}Completed ${successes.length}/${missions.length} across ${scope}. ${fastest.length}/${missions.length} matched the minimum time.${batterySummary}${parked} The replay took ${result.steps} ticks. The fastest completion takes ${result.optimal_steps}.`;
     }
     evaluation.hidden = false;
-    referenceTrace = replay.reference;
-    const fleetContext = hasFleet(runConfig.environment) ? byId("fleet-case").selectedOptions[0].text : "";
-    const context = [
-      `Policy replay after episode ${number(result.episode, 0)}`,
-      outcomeLabel(result) + layoutSuffix(result),
-      fleetContext,
-      `Return ${signed(result.reward)}`,
-    ];
-    setTrace(replay.frames, context.filter(Boolean).join(" · "), !motion.matches, 270, "policy", result);
-    byId("floor-heading").focus({ preventScroll: true });
+    const scenario = replayScenario(result);
+    const referenceName = hasShift(runConfig.environment) ? "Dispatch reference"
+      : hasFleet(runConfig.environment) ? "Fastest joint route" : "Fastest route";
+    const referenceTitle = hasShift(runConfig.environment) ? "Centralized dispatch reference" : referenceName;
+    replayComparison = {
+      policy: {
+        frames: replay.frames,
+        title: `Policy replay · ${scenario} · ${outcomeLabel(result)} · Return ${signed(result.reward)}`,
+        result,
+      },
+      reference: {
+        frames: replay.reference,
+        name: referenceName,
+        title: `${referenceTitle} · ${scenario} · ${(replay.reference?.length ?? 1) - 1} ticks`,
+      },
+    };
+    showReplayComparison("policy");
   } catch (error) {
     showError(error.message);
   } finally {
@@ -1734,6 +1893,14 @@ byId("export").addEventListener("click", () => {
   link.download = `warehouse-${runConfig.algorithm}-seed-${runConfig.seed}.csv`;
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+});
+
+byId("save-run").addEventListener("click", saveCompletedRun);
+byId("run-name").addEventListener("keydown", (event) => {
+  if (event.key === "Enter" && !event.isComposing) {
+    event.preventDefault();
+    saveCompletedRun();
+  }
 });
 
 new ResizeObserver(paintChart).observe(chart);

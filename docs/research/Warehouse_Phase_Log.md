@@ -1,6 +1,14 @@
 # Warehouse environment implementation log
 
+> **Status: archived implementation and verification log.** The approvals, metrics, and checks below apply to the recorded versions and dates. Repeat affected checks under a frozen new study before describing a current release as verified.
+
 This log covers testing and review for V0 through V7. Manual review is the gate between phases. Each handoff records the scenario, verification results and manual checks. Continue when the reviewer approves the current phase. [Site-based simulation is a future possibility](Warehouse_Environment_Roadmap.md#future-possibility).
+
+## December 7, 2026 · Foundation-alignment cutover
+
+The current dashboard now implements the foundation baseline: V0 completes at the delivery dock, V2–V7 use a 50-unit battery per AMR, standard V2–V6 runs start fully charged, and the 12-unit lower-charge condition is selected as an explicit charging trial. V2 and V3 no longer transfer practice values automatically; the operator selects that option when it is part of the experiment. The dashboard continues to expose local PPO actors and critics; the IPPO and MAPPO entries below remain historical pilots rather than current dashboard choices.
+
+All measurements recorded below were collected before this cutover, with the earlier V0 round trip and phase-specific capacities of 14, 16, 21, or 42 units. They remain reproducible historical evidence, but they do not confirm the current foundation-aligned configuration. Re-run matched references, frozen evaluation, and confirmation seeds before treating any result as current.
 
 | Phase | Deliverable | Manual check | Review status |
 | --- | --- | --- | --- |

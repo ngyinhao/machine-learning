@@ -4,9 +4,13 @@ subtitle: A V0–V7 Reinforcement Learning Study on Warehouse RL Lab
 date: "4 December 2026"
 ---
 
+> **Evidence status — archived study snapshot.** This report presents the evidence collected on 1–4 December 2026 for the releases identified in [Appendix A](#run-provenance). Its results do not establish the behavior of later dashboard or simulator versions. A future rerun must use its own frozen study manifest and evidence bundle; see the [evidence registry](evidence/README.md).
+
 # Abstract / Executive Summary
 
 Warehouse robots must deliver the right item, complete the required services, and manage charge and shared resources as orders arrive. We used the Warehouse RL Lab website and its packaged simulator to study this progression from single-robot navigation to two-robot continuous fulfillment. Tabular Q-learning matched the route reference in all nine frozen navigation and pickup trials. Low-charge refill failures motivated an extended V2 training protocol. The default learner then matched the reference in 12 of 12 trials across three independent confirmation seeds. A lower time penalty tied the development baseline, and a higher discount factor reduced completion. In V4, the deep Q-network trained on two floors completed 8 of 12 trials on a layout absent from training, compared with 3 of 12 for original-floor DQN and 0 of 12 for original-floor Q-learning. In V6, sampling actions from frozen proximal policy optimization policies staged both orders in 23 of 24 paired trials, compared with 12 of 24 under greedy execution. In V7, deterministic dispatch outperformed sampled PPO on throughput and unfinished orders across the tested schedules. The evidence supports selecting a method for each operating requirement and retaining dispatch as the reference for ongoing shifts. Facility performance remains a subject for validation with measured warehouse data.
+
+> **Configuration status — December 7, 2026.** The results, figures, and exports in this report are historical evidence from the pre-alignment simulator. The current dashboard follows the project foundation: V0 ends at the dock, V2–V7 use 50-unit batteries, standard V2–V6 runs begin fully charged, lower charge is an explicit 12-unit trial, and warm starts are opt-in. Re-run matched references and frozen evaluations before applying the reported results to the current configuration.
 
 # 1. Introduction and Problem Statement
 
@@ -24,13 +28,13 @@ Warehouse operations needs to know whether orders finish correctly and which con
 
 **Research objectives**
 
-1. **Establish fixed-floor competence in V0–V1.** Determine whether tabular Q-learning can complete the navigation round trip and fulfill both stocked-item orders. Measure valid completion, route time, and energy against the shortest valid route.
+1. **Establish fixed-floor competence in V0–V1.** Determine whether tabular Q-learning can complete the one-way V0 delivery and fulfill both stocked-item orders. Measure valid completion, route time, and energy against the shortest valid route.
 2. **Evaluate reliability as constraints are added in V2–V6.** Determine how starting charge, packing, floor layout, traffic timing, and two-robot coordination affect valid completion. Use matched cases to assess changes in training or execution and record failures, route time, energy, and movement conflicts where applicable.
 3. **Compare shift-level performance in V7.** Evaluate learned movement against deterministic dispatch under the same paced and burst order releases. Compare staged orders per 100 ticks, end-of-shift backlog, and packing queue time.
 
 ## 1.3 Scope and outputs
 
-This applied reinforcement learning study evaluates the V0–V7 configurations described in [Section 3.1](#simulation-environment). The proposed one-way V0 mission, 50-unit battery design, and facility-calibrated V8 require separate experiments. The report explains the learner choices and evaluation procedure. [Appendices A–C](#study-appendices) contain the run settings, measurement definitions, and case-level evidence.
+This applied reinforcement learning study records the pre-alignment V0–V7 configurations described in [Section 3.1](#simulation-environment). The current dashboard implements the foundation-aligned one-way V0 mission and 50-unit V2–V7 battery design, which require a new matched experiment set. The report explains the historical learner choices and evaluation procedure. [Appendices A–C](#study-appendices) contain the preserved run settings, measurement definitions, and case-level evidence.
 
 # 2. Background and Related Work
 
@@ -79,18 +83,16 @@ The simulator uses 10 × 10 grids with blocked cells and walkable aisles. The or
 
 The action space is Up, Right, Down, Left, and Wait. Moving consumes one synthetic energy unit. Waiting or attempting a denied move consumes 0.2 units in the applicable energy model. A legal wait can pick, pack, or charge according to the robot's cell and order state. An episode resets the scenario, including positions, stock, orders, and charge as applicable. Capacity is a simulator setting. Ticks and energy units have no facility conversion in this study.
 
-| Phase | Observed evaluation conditions | Battery capacity per robot |
+| Phase | Current foundation-aligned configuration | Historical evidence configuration |
 | --- | ------------------------ | -------- |
-| V0 | Fixed original-floor delivery and return | Energy recorded, no charge constraint |
-| V1 | Carton or refill on the original floor | Energy recorded, no charge constraint |
-| V2 | Both items at full and low starting charge | 14 units, low start 12 |
-| V3 | Both items at full and low charge with packing | 16 units, low start 14 |
-| V4 | V3 case panel on the original and offset cross-aisle floors | 16 units, low start 14 |
-| V5 | Original-floor V3 cases × replenishment release at tick 7 or 10 | 16 units, low start 14 |
-| V6 | Two assignments × low or full charge for each robot | 21 units, low start 19 |
-| V7 | Paced six-order or burst twelve-order shift, each with two possible first items | 42 units |
+| V0 | Fixed original-floor one-way delivery to the dock | Delivery and return to home |
+| V1 | Carton or refill on the original floor | Same workflow |
+| V2 | Full 50-unit standard run or dedicated 12-unit low-charge trial | Both items at 14 units full or 12 units low |
+| V3–V5 | Full 50-unit standard run or dedicated 12-unit low-charge trial | 16 units full or 14 units low |
+| V6 | Two assignments with both AMRs at full 50 units or both in a dedicated 12-unit low-charge trial | Mixed 21-unit full and 19-unit low cases |
+| V7 | Paced six-order or burst twelve-order shift, each with two possible first items, at 50 units per AMR | Same workload at 42 units per AMR |
 
-The observed V0 reference delivers at tick 7 and returns at tick 14. The proposed one-way mission ends at the destination. The V2–V7 capacity values above describe the simulator used for the study. The proposed 50-unit capacity from V2 onward changes when charging can become necessary. Changes to the termination rule or capacity require a matched reference and frozen evaluation. [Run settings and provenance](#run-provenance).
+The historical V0 reference delivered at tick 7 and returned at tick 14. The current one-way reference ends at the dock at tick 7. The historical capacity values above are retained to make the evidence auditable; they do not describe the current simulator. The termination and capacity changes require new matched references and frozen evaluation. [Run settings and provenance](#run-provenance).
 
 ## 3.2 Training and evaluation records
 
@@ -116,6 +118,8 @@ Charge splits reveal risks hidden by aggregate completion. In the first local th
 | Independent environment confirmation | A fresh V4 floor, additional traffic or release schedules, and measured facility observations. | Planned work to test transfer beyond the development scenarios. |
 
 The offset cross-aisle floor was excluded from training. Its outcomes had already been inspected in the live study before the repeated runs, so it is an evaluation-only floor with prior study exposure. The V6 and V7 trials reuse policies across cases and, in V7, across action samples. The independent unit is the trained seed when assessing training variation. The trial count describes coverage across seed, case, and action sampling.
+
+All coverage in this section refers to the historical simulator configuration. Confirmation for the current foundation-aligned dashboard begins with fresh one-way V0 and 50-unit V2–V7 runs.
 
 # 4. Methodology and System Design
 
@@ -245,13 +249,13 @@ The browser study establishes first-pass behavior using the same fixed-reward-fi
 
 ### V0 Navigation
 
-1. **Verify.** The loaded robot starts at B6 and drops off at I6. In this deployed case, it completes by returning to B6. The shortest reference reaches I6 at tick 7 and returns at tick 14. See [Figure 1(a)](#fig-fixed-floor).
+1. **Verify.** In the historical configuration, the loaded robot started at B6, dropped off at I6, and completed on return to B6. The shortest reference reached I6 at tick 7 and returned at tick 14. See [Figure 1(a)](#fig-fixed-floor).
 2. **Train.** Train Q-learning for 1,500 episodes at each of seeds 17, 42, and 73. The live runs used 61,895, 60,981, and 59,986 ticks, respectively.
 3. **Diagnose.** The three runs completed 1,248, 1,272, and 1,257 training episodes. Each frozen policy completed in 14 ticks and used 14 energy units. The local three-seed replication also matched the reference in 3/3 trials.
 4. **Reward.** Retain the baseline weights. Each frozen run achieved the fixed-case benchmark.
 5. **Shortlist.** Keep Q-learning. The reward stayed fixed, so the conditional recheck did not trigger.
 6. **Hyperparameters.** Keep the defaults at the measured route benchmark.
-7. **Frozen decision.** Accept the hosted round trip as the fixed-floor benchmark. The one-way foundation mission requires its own completion check and replay. Use the round trip to demonstrate how a reference exposes the extra return step.
+7. **Frozen decision.** Preserve the hosted round trip as the historical fixed-floor benchmark. Run a fresh frozen comparison against the current one-way reference before carrying the findings forward.
 
 **Evidence.** [Appendix C.1 shows training and frozen route results by seed](#evidence-v0).
 
@@ -435,13 +439,13 @@ The private dashboard labels site behavior and provides traces for the observed 
 
 Three repeated seeds help show variation, but each panel shares a small collection of order, floor, charge, traffic, and release cases. Counts describe tested coverage. Facility safety and throughput require independent observations. Charted energy and simulated time require calibration for comparison with physical systems. The model uses discrete ticks and actions and has no changing speed or gyroscope setting.
 
-The unmatched portions of the foundation design remain open. Evaluate the one-way mission; test 50-unit capacities with dedicated charge-required cases; reserve a genuinely fresh layout; and test release streams with independent workload variation. The report uses the recorded results to select and understand configurations within this simulator study.
+The current one-way and 50-unit scenarios are implemented. Their experimental confirmation remains open. Evaluate one-way V0 and the full and dedicated low-charge configurations, reserve a fresh layout, and test release streams with independent workload variation. The recorded results describe the historical simulator study.
 
 # 8. Conclusion and Future Work
 
 Q-learning provides a defensible starting point for fixed-floor navigation, correct-order pickup, and charge and service diagnosis. Under the extended V2 protocol, its default reward and discount matched the battery-aware reference in all 12 confirmation trials. V3 still exposed low-charge limitations. V4 justified carrying forward the geometry-based DQN package and mixed-floor training for a fresh transfer test. V5 showed that the combined removal of peer features and traffic-specific guidance improved completion under the tested traffic rules. V6 showed that sampled execution helps the trained local PPO actors coordinate compared with their greedy actions. In V7, dispatch remains the stronger operational reference for throughput and backlog.
 
-The next experimental sequence is to verify the proposed one-way V0 and battery capacity using feasible reference cases, then confirm transfer on a fresh layout, separate traffic input from exploration guidance, and test further matched release patterns. Warehouse RL Lab supports this research by configuring and training models, exporting the evidence, and visualizing learned and reference behavior. [Dashboard illustration](#dashboard-demonstration).
+The next experimental sequence is to train and freeze new policies on the implemented one-way V0 and 50-unit configurations using matched feasible references, then confirm transfer on a fresh layout, separate traffic input from exploration guidance, and test further matched release patterns. Warehouse RL Lab supports this research by configuring and training models, exporting the evidence, and visualizing learned and reference behavior. [Dashboard illustration](#dashboard-demonstration).
 
 A possible V8 would adapt V7 to a facility with an approved floor plan and fleet specification. Measured order arrivals and travel, pickup, packing, and charging times would support calibration. Separate facility observations would test whether the model reproduces route times, station waits, and throughput. [Site-based simulation proposal](../research/Warehouse_Environment_Roadmap.md#future-possibility).
 

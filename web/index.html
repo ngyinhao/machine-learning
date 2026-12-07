@@ -51,6 +51,11 @@
         <span id="status" class="status" role="status"><i data-icon="clock"></i><span data-label>Loading</span></span>
       </div>
       <div class="run-actions">
+        <nav class="workspace-nav" aria-label="Site navigation">
+          <a class="site-link" href="/">Factory Display</a>
+          <a class="site-link" href="/train/" aria-current="page">Train</a>
+          <a class="site-link" href="/runs.html">Saved Runs</a>
+        </nav>
         <button id="configure" type="button" aria-haspopup="dialog"><i data-icon="sliders"></i>Configure</button>
         <button class="primary" id="start" type="submit" form="setup" disabled><i data-icon="play"></i><span data-label>Start training</span></button>
         <button class="primary" id="pause" type="button" hidden disabled><i data-icon="pause"></i><span data-label>Pause training</span></button>
@@ -96,6 +101,14 @@
             <label id="layout-training-setting" hidden>Training floors<select id="layout-training">
               <option value="original">Original only</option>
               <option value="mixed" selected>Original and parallel aisles</option>
+            </select></label>
+            <label id="battery-protocol-setting" hidden>Starting-charge protocol<select id="battery-protocol">
+              <option value="full">Standard run · 50 units</option>
+              <option value="low">Charging trial · 12 units</option>
+            </select></label>
+            <label id="warm-start-setting" hidden>Training start<select id="warm-start">
+              <option value="scratch">Train from scratch</option>
+              <option value="warm">Practice, then transfer policy</option>
             </select></label>
             <label><span><i data-icon="hash"></i>Random seed</span><input id="seed" type="number" min="0" max="4294967295" step="1" value="42" required></label>
           </fieldset>
@@ -169,7 +182,6 @@
       <section class="panel floor-panel" aria-labelledby="floor-heading">
         <div class="panel-heading">
           <div><h2 id="floor-heading" tabindex="-1" aria-describedby="trace-title">Warehouse map</h2><p id="trace-title" role="status">Loading the warehouse</p></div>
-          <button type="button" id="warehouse-preview" hidden>Warehouse view</button>
         </div>
         <div class="floor-content">
           <div class="floor">
@@ -182,8 +194,8 @@
                 <option value="occupied">Occupied aisle cell</option>
               </select></label>
               <label id="charge-preview-setting" hidden>Preview starting charge<select id="charge-preview">
-                <option value="low">Low charge</option>
                 <option value="full">Full charge</option>
+                <option value="low">Low charge</option>
               </select></label>
             </div>
             <canvas id="map" width="500" height="500" role="img" aria-label="Warehouse floor plan"></canvas>
@@ -195,7 +207,7 @@
             </div>
             <div class="grid-trace-actions">
               <button id="jump-to-outcome" type="button" hidden><i data-icon="latest"></i>Jump to outcome</button>
-              <button id="reference" type="button" hidden><i data-icon="reference"></i>Play fastest route</button>
+              <button id="reference" type="button" hidden><i data-icon="reference"></i><span data-label>Play fastest route</span></button>
             </div>
             <span id="jump-outcome-status" class="sr-only" role="status"></span>
           </div>
@@ -290,6 +302,20 @@
             </dl>
             <progress id="progress" max="1500" value="0" aria-label="Training progress" aria-describedby="progress-label"></progress>
             <span id="progress-label" class="sr-only">0 of 1,500 episodes</span>
+            <section class="run-archive" id="run-archive" aria-labelledby="run-archive-heading" hidden>
+              <div>
+                <h3 id="run-archive-heading">Keep this result</h3>
+                <p>Save the completed run, results, and a replay for the Factory Display.</p>
+              </div>
+              <div class="run-archive-actions">
+                <label for="run-notes">Notes (optional)</label>
+                <textarea id="run-notes" maxlength="1000" rows="2"></textarea>
+                <label for="run-name">Run name</label>
+                <input id="run-name" type="text" maxlength="80" placeholder="e.g. V7 PPO seed 42">
+                <button id="save-run" type="button">Save run</button>
+              </div>
+              <p id="run-save-status" class="hint" role="status"></p>
+            </section>
           </section>
           <details class="curve-panel" id="curve-panel">
             <summary id="curve-heading">Learning curve <span id="curve-selection" hidden></span></summary>

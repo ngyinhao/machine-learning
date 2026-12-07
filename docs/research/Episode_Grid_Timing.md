@@ -1,5 +1,7 @@
 # Episode Grid Timing Check
 
+> **Status: archived dashboard timing check.** These measurements apply to the browser runs and request cadence recorded below. Repeat the check after changes to the renderer, training cadence, or dashboard build.
+
 ## Playback during delayed DQN batches
 
 The dashboard smoke check trains DQN for 65 episodes in groups of 50. It holds the next training request after episode 50 and advances the browser clock beyond a full playback cycle. The recorded maps must keep moving while training remains at episode 50. The check also verifies the grid and training pause controls and confirms that the final group stops at its ending positions.
