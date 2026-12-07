@@ -54,7 +54,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
             self._json({"error": "Page not found."}, HTTPStatus.NOT_FOUND)
 
     def do_POST(self):
-        if self.path not in ("/api/start", "/api/advance", "/api/replay"):
+        if self.path not in ("/api/start", "/api/advance", "/api/replay", "/api/evaluate"):
             self._json({"error": "Action not found."}, HTTPStatus.NOT_FOUND)
             return
         if self.headers.get_content_type() != "application/json":

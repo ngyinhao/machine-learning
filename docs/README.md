@@ -1,24 +1,26 @@
 # Warehouse RL Lab
 
-A research project on how reinforcement learning rewards affect travel time, energy use, and forklift exposure in simulated warehouse deliveries. The dashboard visualizes training outcomes and route decisions.
+A research project on how reinforcement learning helps warehouse robots fulfill orders reliably and efficiently as workflows grow more complex. The dashboard visualizes training outcomes, operational costs, and route decisions.
 
 ## Documentation
 
-- **Research report** — [Markdown source](report/Warehouse_RL_Lab_Report.md) and [Word export](report/Warehouse_RL_Lab_Report_Pandoc.docx).
+- **Research report** — [Markdown source](report/Warehouse_RL_Lab_Report.md), [study evidence](report/evidence/README.md), and [previous Word export](report/Warehouse_RL_Lab_Report_Pandoc.docx).
 - **Product and dashboard** — [product brief](PRODUCT.md) and [dashboard design](DESIGN.md).
 - **Research and experiments** — [project ideas](research/Reinforcement_Learning_Project_Ideas.md), [warehouse environment and experiment plan](research/Warehouse_Environment_Design.md), [reward-design research](research/Warehouse_Reward_Design_Research.md), [algorithm comparison](research/Warehouse_Algorithm_Comparison.md), and [learner tuning record](research/Warehouse_Algorithm_Comparison.md#learner-tuning-record).
-- **Warehouse expansion** — [environment and training roadmap](research/Warehouse_Environment_Roadmap.md) and [phase implementation, results and review checks](research/Warehouse_Phase_Log.md).
+- **Warehouse expansion** — [project foundation](research/Warehouse_RL_Foundation.md), [environment and training roadmap](research/Warehouse_Environment_Roadmap.md), and [phase implementation, results and review checks](research/Warehouse_Phase_Log.md).
 - **Dashboard verification** — [episode grid timing check](research/Episode_Grid_Timing.md).
 
 ## Export the report
 
-Edit `docs/report/Warehouse_RL_Lab_Report.md` and keep its linked figures in `docs/report/figures/`. Pandoc uses `docs/report/Warehouse_RL_Report_Reference.docx` for Word formatting. With Pandoc on `PATH`, run this from the repository root.
+Routine report edits go in `docs/report/Warehouse_RL_Lab_Report.md` and its linked figures in `docs/report/figures/`. The saved Word export may lag behind the draft. Generate a fresh DOCX when someone requests a Word copy or when publishing the report in Word.
+
+Pandoc uses `docs/report/Warehouse_RL_Report_Reference.docx` for Word formatting. With Pandoc on `PATH`, run this from the repository root.
 
 ```sh
 pandoc --defaults=docs/report/pandoc-report.yaml
 ```
 
-The command generates `docs/report/Warehouse_RL_Lab_Report_Pandoc.docx`. In Word, refresh the table of contents after rebuilding to update page numbers.
+The command generates `docs/report/Warehouse_RL_Lab_Report_Pandoc.docx`. Before handing off the export, refresh the table of contents in Word to update page numbers and check the document layout and table of contents.
 
 ## Hosted dashboard
 
@@ -52,27 +54,28 @@ python scripts/check_dashboard.py
 python scripts/check_dashboard.py --hosted
 ```
 
-Each check starts a separate server on a free port and exercises warehouse environments V0 through V7. The navigation checks include Q-learning and PPO training and replay, and the episode grid during a delayed DQN batch. The checks shut down their servers when finished. On Windows with Microsoft Edge installed, add `--channel msedge` to both checks and skip the Chromium download.
+Each check starts a separate server on a free port and exercises warehouse environments V0 through V7. The browser checks include Q-learning and PPO training and replay, delayed DQN grid playback, reward settings, and saved configurations. The checks shut down their servers when finished. On Windows with Microsoft Edge installed, add `--channel msedge` to both checks and skip the Chromium download.
 
 Push feature branches and open pull requests to `main`. GitHub Actions runs the `Dashboard smoke` job on those pull requests. The branch protection rule requires that check to pass on an up-to-date branch before merging, including for repository admins.
 
 ## Release the hosted dashboard
 
-When a dashboard change is merged to GitHub `main`, publish it to the existing Warehouse RL Lab Site as part of the same release. GitHub Actions runs the smoke checks. Publication goes through ChatGPT Sites.
+Publish to the existing Warehouse RL Lab Site whenever a task changes the hosted dashboard. A verified local worktree can be deployed before its branch is committed, pushed, or merged on GitHub.
 
-1. Fetch the merged `main` revision and check it out in a clean worktree. Record its commit SHA, then run `python scripts/build_hosted_dashboard.py` from that checkout.
-2. Use the generated `sites/warehouse-rl-lab/dist` assets to update the existing Site's source repository. Save and deploy that version through ChatGPT Sites with the existing access settings.
-3. Verify that the deployment succeeded. Record the GitHub commit, the live Site version, and the URL in the release handoff.
+1. Run both dashboard smoke checks from the task worktree. Use the assets the hosted smoke check builds in `sites/warehouse-rl-lab/dist`.
+2. Update the existing Site's separate source repository with those assets. Commit and push the Site source so ChatGPT Sites can deploy the exact build. Save and deploy that version with the existing access settings.
+3. Verify that the deployment succeeded before handing off. Record the task branch and base commit, whether the build includes uncommitted changes, the Site source commit, the live version, and the URL.
 
 ## Watch a training run
 
-1. Select an **Environment** from V0 to V7 and play its route or dispatch preview. In **V4 · Multiple layouts**, use **Preview floor** to compare the Original, Parallel aisles, and Offset cross-aisle maps.
-2. Choose an algorithm, mission, traffic scenario, and reward profile. The default configuration trains Q-learning to deliver to the dock and return home under the forklift patrol. Start training to see sampled episodes and the learning curve.
-3. Pause training to inspect a checkpoint. Play or scrub the route trace to see per-step reward terms. **Show latest** loads the most recent recorded training trace. **Replay trained policy** evaluates one frozen-policy episode for each forklift starting phase, or one episode on the static floor, and plays a representative trace. **Play fastest route** animates the minimum-time collision-free reference for the replayed phase.
-4. Open **View episode grid** to watch up to ten recorded training episodes together. By default, it samples every 10 episodes and shows a new group every 100. The grid plays the latest recorded group over roughly the time it took to train and repeats it if the next group is still training. The final group plays once. Use **Pause grid** to hold a view, or select a map to inspect and scrub its original trace. **Grid settings** apply when starting a new run.
-5. Download the training CSV to compare runs. It includes the run settings, per-episode outcomes and metrics, and reward totals by component.
+1. Open **Configure** to select an **Environment** from V0 to V7, choose a learner, and adjust **Reward weights** and **Advanced hyperparameters**. The default run trains Q-learning to deliver a parcel and return home on the static V0 floor. In V4, **Preview floor** shows the original floor, parallel aisles, and offset cross-aisle.
+2. Use **Saved configurations** to name a setup and save it for the selected phase. Load it to restore the training settings, reward weights, learner hyperparameters, and grid sampling for the next run. Saved setups stay in the browser profile for that dashboard address.
+3. Start training from the top bar. Each new run follows the latest recorded trace. Scrub, pause playback, or select an episode to hold the current view. **Tick reward** shows the current transition’s reward. **Cumulative reward** sums the rewards through the displayed tick. **Show latest** resumes following the training trace.
+4. Use **Route maps** to watch up to ten recorded episodes together. The default grid samples every 10 episodes and starts a new group every 100. The grid repeats a group while the next group trains, and the final group plays once. **Pause grid** holds the thumbnails in place. **Grid sampling** settings apply to the next run.
+5. Pause or finish training to use **Replay policy**. **Policy evaluation** summarizes the frozen policy and **Policy replay** in Configure sets the evaluation floor or fleet scenario. Use the reference route to compare the replay with the planner or dispatcher. Select **Warehouse view** to return to the preview.
+6. Download the training CSV to compare runs. It records applied reward weights, run settings, per-episode outcomes, and reward totals by component.
 
-The completion rate and mean return show the latest 25 training episodes, or all available episodes if fewer have completed. Episode return is the undiscounted sum of recorded rewards. The replay comparison reports how many frozen-policy episodes completed and matched the minimum time. The animated replay uses a fixed scenario phase derived from the seed.
+The completion rate and mean return show the latest 25 training episodes, or all available episodes if fewer have completed. Episode return is the undiscounted sum of recorded rewards.
 
 ## Training methods
 
@@ -82,12 +85,15 @@ The completion rate and mean return show the latest 25 training episodes, or all
 
 The dashboard shows `N/A` and the CSV leaves ε blank for methods without ε-greedy exploration.
 
+All six learners are available in V0–V7. V6 and V7 train a separate learner per AMR using local observations, legal actions, and the team reward. V2 and V3 automatically allocate the first half of Q-learning and SARSA training to practice. The [phase log](research/Warehouse_Phase_Log.md) records the earlier IPPO and MAPPO pilots.
+
 ## Warehouse simulator
 
-- A fixed 10 × 10 grid, an automatic delivery dock, an optional return leg to the starting cell, a 100-tick task horizon, and four movement directions plus wait.
-- An optional scripted forklift with a seed-controlled starting phase. Same-cell and swap collisions end the episode. Adjacent noncollision positions count as exposure. The scenario sequence uses a dedicated random stream so paired runs with the same seed see the same starting phases.
-- Delivery/failure, efficiency, and operational reward profiles. The operational profile exposes the per-tick forklift exposure penalty.
-- Synthetic movement and idle energy costs. Battery depletion, soft deadlines, potential-based shaping, and evaluation on different layouts are subsequent milestones.
+- V0 uses a 10 × 10 grid, an automatic delivery dock, a required return leg, and a 100-tick horizon. All phases use four directions plus wait.
+- V1–V4 introduce item pickup, charging, packing, and additional floor plans. V5 introduces scripted replenishment traffic. V6 and V7 resolve movement conflicts and record denied moves and stalls as learning AMRs share aisles and stations.
+- Each environment defines the events that earn completion credit or incur costs. Training, frozen-policy replay, and scored references use the weights saved at the start of the run. Historical forklift patrol results are preserved in the [reward research record](research/Warehouse_Reward_Design_Research.md).
+
+For scripted runs, pass `reward_weights` with any of `delivery_reward`, `time_cost`, `energy_cost`, `blocked_cost`, or `failure_cost` set to a number from 0 to 1,000. The environment supplies defaults for omitted weights.
 
 The local dashboard keeps one active training run in server memory. Download the CSV before replacing that run or shutting down the server.
 

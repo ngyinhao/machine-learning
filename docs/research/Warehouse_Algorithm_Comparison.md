@@ -1,5 +1,35 @@
 # Warehouse algorithm comparison
 
+## November 26, 2026 matched tabular and guide checks
+
+The report compares learning methods within each warehouse phase. The V1–V3 runs test whether the SARSA update changes performance when the observation, action mask, reward and training budget match the recorded Q-learning experiments. The V4–V5 checks run the simulator's distance guide as a deterministic policy to measure how far the geometry and traffic rules can take it on their own.
+
+The experiments use `e89f941`, seeds 42, 43 and 44, the operational reward with exposure weight 0.15, and one-way missions without a forklift. Both tabular learners use learning rate 1, discount 0.85, minimum ε of 0.02, decay fraction 0.85 and initial Q of 100. These shared settings come from the Q-learning configuration. Each warm start allocates half its episodes to the phase-specific practice task and transfers the same learner's values. Frozen V1 evaluation covers both items per seed. V2 and V3 cross both items with both starting charges per seed.
+
+| Phase | Training approach | Episodes per seed | Q-learning completions | SARSA completions | Q-learning ticks per seed | SARSA ticks per seed |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| V1 | Scratch | 1,500 | 6/6 | 1/6 | 58,577–59,007 | 140,283–144,346 |
+| V2 | Scratch | 3,000 | 0/12 | 0/12 | 61,063–61,416 | 59,860–60,413 |
+| V2 | Warm start from V1 | 3,000 | 12/12 | 0/12 | 84,308–84,805 | 174,112–176,618 |
+| V2 | Extended scratch | 4,200 | 0/12 | 0/12 | 86,696–86,746 | 84,490–85,369 |
+| V3 | Scratch | 3,000 | 0/12 | 0/12 | 69,347–69,826 | 67,352–68,574 |
+| V3 | Shorter warm start | 1,500 | 7/12 | 0/12 | 50,880–51,314 | 89,070–92,122 |
+| V3 | Full warm start | 3,000 | 12/12 | 0/12 | 98,050–98,534 | 182,132–186,681 |
+| V3 | Extended scratch | 4,400 | 0/12 | 0/12 | 102,995–103,328 | 100,219–101,340 |
+
+Every completion matched the minimum time for its case. SARSA's other five V1 replays timed out. The V2 warm SARSA policy depleted the battery in eight replays and timed out in four. All other V2–V3 SARSA failures depleted the battery. The tick ranges include practice and target episodes. These results compare update rules at a shared settings bundle and motivate equal tuning budgets for a follow-up.
+
+For reproduction, allow SARSA in V1–V3 in a temporary copy of `warehouse.py` at `e89f941` by changing the supported-algorithm check in `TrainingRun.__init__` to use the following condition. Leave the body of the condition and the learner implementation in place.
+
+```python
+allowed_algorithms = (required_algorithm,) if self.uses_layout_observation else ("q_learning", "sarsa")
+if environment != "navigation" and (algorithm not in allowed_algorithms or traffic != "none" or round_trip):
+```
+
+Construct `TrainingRun` with `environment="stocked_racks"`, `"charging_dock"` or `"pack_and_stage"`, the appropriate `algorithm`, `profile="balanced"`, `traffic="none"` and `**TABULAR_DEFAULTS["q_learning"]`. Use the table's episode budget and set `warm_start=True` for the warm conditions. Call `run.advance(run.total)` and `run.evaluate()`. For training ticks add `run.pretraining_ticks` to the sum of `steps` in `run.history`.
+
+For the guide check, construct a `Warehouse` with packing enabled for every floor, item and starting charge in V4, and a `SharedWarehouse` for every item, starting charge and release tick in V5. At each step use `layout_observation().guide`, or `WAIT` if the guide has no recommendation. Compare completed runs to `fastest_route` for the same case. The guide completed and matched the planner in all 12 V4 cases across three floors and all eight V5 cases with zero stalls and zero depletions. Its action uses known floor geometry and, in V5, the scripted robot's next request. A broader benchmark should test whether the result holds when that information varies.
+
 ## November 20, 2026 release verification
 
 The newest remote implementation checked on November 20 was `f652239` on `codex/dashboard-publish`. The rerun used Python 3.14.6 on Windows. The release replaces Explore-Then-Commit in the dashboard with PPO. It also gives DQN a static wall-action mask and training-only potential shaping. The historical runs below used the original methods.

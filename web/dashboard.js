@@ -6,11 +6,23 @@ const setup = byId("setup");
 const hyperparameterFields = byId("hyperparameter-fields");
 const hyperparameterSettings = byId("hyperparameter-settings");
 const hyperparameterEdits = new Map();
+const rewardWeightFields = byId("reward-weight-fields");
+const rewardWeightSettings = byId("reward-weight-settings");
+const rewardWeightEdits = new Map();
+const tuningBaselines = new Map();
+const selectedAlgorithms = new Map();
 const map = byId("map");
 const mapContext = map.getContext("2d");
 const floorLayers = new Map();
 const previewFrames = new WeakSet();
 const chart = byId("chart");
+const curvePanel = byId("curve-panel");
+const player = map.closest(".floor-panel");
+const configure = byId("configure");
+const configDialog = byId("run-settings");
+const analysisSheet = byId("analysis-sheet");
+const analysisPane = document.querySelector(".analysis-pane");
+const mobileLayout = matchMedia("(max-width: 760px)");
 const scrub = byId("scrub");
 const play = byId("play");
 const eventReadout = document.querySelector(".event-readout");
@@ -25,11 +37,11 @@ const feedbackDuration = 440;
 const history = [];
 const averages = [];
 const outcomeLabels = {
-  delivered: "Delivered", returned: "Returned to base", collision: "Collision",
+  delivered: "Delivered", returned: "Returned to base",
   depleted: "Battery depleted", timeout: "Step limit", shift_ended: "Shift ended with backlog",
 };
 const outcomeIcons = {
-  delivered: "parcel-check", returned: "home-check", collision: "failure",
+  delivered: "parcel-check", returned: "home-check",
   depleted: "failure", timeout: "clock", shift_ended: "clock",
 };
 const outcomeLabel = (result) => result.outcome === "delivered"
@@ -44,16 +56,26 @@ const hasFleet = (environment) => environment === "two_learning_robots" || hasSh
 const hasPacking = (environment) => environment === "pack_and_stage" || hasLayouts(environment) || hasSharedAisles(environment);
 const hasBattery = (environment) => environment === "charging_dock" || hasPacking(environment);
 const layoutSuffix = (result) => result.layout ? ` · ${floorPlan(result.layout).name}` : "";
-const trainingTraceLabel = (result) => `Training episode ${number(result.episode, 0)} · ${outcomeLabel(result)}${layoutSuffix(result)}`;
+const trainingTraceLabel = (result) => `Training episode ${number(result.episode, 0)} · ${outcomeLabel(result)}${layoutSuffix(result)} · Return ${signed(result.reward)}`;
 const completed = (result) => result?.outcome === "delivered" || result?.outcome === "returned";
 const episodeGrid = new EpisodeGrid({
   paint: paintGridTrace,
   inspect: inspectGridTrace,
+  dismiss: previewWarehouse,
   setLabel: setLabeledIcon,
   describe: (episode) => ({
     title: `Episode ${number(episode.episode, 0)}`,
-    summary: `${episode.released == null ? outcomeLabel(episode) : `${episode.orders_completed}/${episode.released} staged`} · Return ${signed(episode.reward)}${layoutSuffix(episode)}`,
+    outcome: outcomeLabel(episode),
     icon: outcomeIcons[episode.outcome],
+    tone: completed(episode) ? "success" : "failure",
+    context: [
+      episode.layout ? floorPlan(episode.layout).name : "",
+      episode.released == null ? "" : `${number(episode.orders_completed, 0)}/${number(episode.released, 0)} orders staged`,
+    ].filter(Boolean).join(" · "),
+    metrics: {
+      return: signed(episode.reward),
+      steps: number(episode.steps, 0),
+    },
   }),
   motion,
 });
@@ -64,26 +86,21 @@ const emptyChartMessages = {
   Paused: ["Training paused", "Resume training to see episode returns here."],
   Disconnected: ["Warehouse unavailable", "Reload after starting the local server."],
 };
-const profileDescriptions = {
-  balanced: "Scores delivery, time, energy, forklift clearance, blocked moves, and failure.",
-  efficiency: "Scores delivery, failure, time, and energy. Exposure is still measured.",
-  sparse: "Scores delivery and failure. Operating costs and exposure are still measured.",
-};
 const conflictLabels = { same_cell: "Same-cell request", swap: "Head-on swap prevented", occupied: "Aisle cell occupied" };
 const workloadLabels = { paced: "Paced", burst: "Burst" };
 let world;
 let warehouseMap;
 let hyperparameterSchema;
-let navigationSettings;
-let fleetAlgorithm = "ippo";
 let runId;
 let runConfig;
+let tunedEvaluation;
 let referenceTrace;
 let total = byId("episodes").valueAsNumber;
 let status = "Loading";
 let pending = false;
 let trainingTimer;
 let trace = [];
+let cumulativeRewards = [];
 let traceMode = "episode";
 let headings = {};
 let queuedTrace = null;
@@ -96,6 +113,7 @@ let tick = 0;
 let animationStart = null;
 let stepProgress = 0;
 let traceDuration = 115;
+let analysisRegion = null;
 
 function number(value, digits = 1) {
   return value.toLocaleString("en-US", { maximumFractionDigits: digits });
@@ -146,28 +164,49 @@ async function request(path, body) {
   return data;
 }
 
+function hyperparameterKey() {
+  const algorithm = byId("algorithm").value;
+  return hasFleet(byId("environment").value) ? `fleet:${algorithm}` : algorithm;
+}
+
+function hyperparameterFieldsFor(environment, algorithm) {
+  return (hasFleet(environment) ? hyperparameterSchema[`fleet:${algorithm}`] : undefined)
+    ?? hyperparameterSchema[algorithm] ?? [];
+}
+
 function showHyperparameters() {
   const algorithm = byId("algorithm").value;
-  const fields = hyperparameterSchema[algorithm] ?? [];
-  const edits = hyperparameterEdits.get(algorithm) ?? {};
-  hyperparameterEdits.set(algorithm, edits);
-  hyperparameterFields.replaceChildren();
+  const environment = byId("environment").value;
+  const fleet = hasFleet(environment);
+  const key = hyperparameterKey();
+  const fields = hyperparameterFieldsFor(environment, algorithm);
+  const edits = hyperparameterEdits.get(key) ?? {};
+  hyperparameterEdits.set(key, edits);
   hyperparameterSettings.hidden = !fields.length;
   byId("hyperparameter-note").textContent = fields.length
     ? "Edits apply when you start a new run."
     : "This algorithm uses fixed hyperparameters.";
-  for (const { name, label, description, min, max, default: defaultValue } of fields) {
+  const defaults = fields.map((field) => ({
+    ...field, default: (fleet ? field.fleet_default : undefined) ?? field.default,
+  }));
+  showNumericFields(hyperparameterFields, "hyperparameter", defaults, edits);
+  refreshTuningControls();
+}
+
+function showNumericFields(container, prefix, fields, edits) {
+  container.replaceChildren();
+  for (const { name, label, description, min, max, step = "any", default: defaultValue } of fields) {
     const field = document.createElement("div");
     const title = document.createElement("label");
     title.textContent = label;
     const input = document.createElement("input");
-    input.id = `hyperparameter-${name}`;
+    input.id = `${prefix}-${name}`;
     title.htmlFor = input.id;
     input.type = "number";
     input.name = name;
     input.min = min;
     input.max = max;
-    input.step = "any";
+    input.step = step;
     input.required = true;
     input.value = edits[name] ?? defaultValue;
     const hint = document.createElement("span");
@@ -177,57 +216,76 @@ function showHyperparameters() {
     input.setAttribute("aria-describedby", hint.id);
     input.addEventListener("input", () => { edits[name] = input.value; });
     field.append(title, input, hint);
-    hyperparameterFields.append(field);
+    container.append(field);
   }
+}
+
+function numericFieldValues(container) {
+  return Object.fromEntries(Array.from(container.querySelectorAll("input"), (input) => [input.name, input.valueAsNumber]));
+}
+
+function showRewardWeights() {
+  const environment = byId("environment").value;
+  const fleet = hasFleet(environment);
+  const shift = hasShift(environment);
+  const { defaults, min, max } = world.reward_settings;
+  const delivery = fleet ? "Per order staged." : "Per completed mission.";
+  const time = shift ? "Per active order each tick." : fleet ? "Per active AMR each tick." : "Per elapsed tick.";
+  const blocked = shift ? "Per denied move." : "Per blocked move.";
+  const failure = shift ? "Per battery depletion." : "Per failed episode.";
+  const terms = [
+    ["delivery_reward", "Completion reward", delivery],
+    ["time_cost", "Time cost", time],
+    ["energy_cost", "Energy cost", "Per unit of energy used."],
+    ["blocked_cost", "Blocked move cost", blocked],
+    ["failure_cost", "Failure cost", failure],
+  ];
+  const edits = rewardWeightEdits.get(environment) ?? {};
+  rewardWeightEdits.set(environment, edits);
+  const fields = terms.map(([name, label, description]) => ({
+    name, label, description, min, max, default: defaults[environment][name],
+  }));
+  showNumericFields(rewardWeightFields, "reward-weight", fields, edits);
+}
+
+function usesWarmStart(environment, algorithm) {
+  return (environment === "charging_dock" || environment === "pack_and_stage")
+    && (algorithm === "q_learning" || algorithm === "sarsa");
+}
+
+function updateEnvironmentNote(environment, algorithm) {
+  const note = byId("environment-note");
+  const environmentNotes = {
+    navigation: "Deliver the parcel to the dock and return home within 100 ticks.",
+    stocked_racks: "Wait at the requested bay to load the tote, then deliver to the dock.",
+    charging_dock: "Wait at the charging dock to recharge. Training uses both starting charges.",
+    pack_and_stage: "Pick the item, wait at the packing station, then take the carton to outbound staging.",
+    multiple_layouts: "Train on one or two floors. The offset cross-aisle is reserved for frozen-policy evaluation.",
+    shared_aisles: "A scripted AMR replenishes a bay and returns to parking while the learning AMR handles the order.",
+    two_learning_robots: "Each AMR learns from its own observations and the shared reward for staging both orders.",
+    continuous_fulfillment: "An 80-tick shift releases orders in waves. AMRs wait in marked bays for one packing slot.",
+  };
+  const practiceNotes = {
+    charging_dock: "Training practices on V1 for the first half of the episodes.",
+    pack_and_stage: "The first half of training runs without battery limits.",
+  };
+  note.textContent = environmentNotes[environment] ?? "";
+  if (usesWarmStart(environment, algorithm)) note.textContent += ` ${practiceNotes[environment]}`;
 }
 
 function updateEnvironmentSettings() {
   const environment = byId("environment").value;
-  const stocked = environment !== "navigation";
   const charging = hasBattery(environment);
-  const packing = environment === "pack_and_stage";
   const layouts = hasLayouts(environment);
   const shared = hasSharedAisles(environment);
-  const fleet = hasFleet(environment);
-  const warmStart = charging && !layouts && !shared;
-  const defaults = { algorithm: fleet ? fleetAlgorithm : layouts || shared ? "dqn" : "q_learning", traffic: "none", mission: "deliver" };
-  if (stocked && !navigationSettings) {
-    navigationSettings = Object.fromEntries(Object.keys(defaults).map((id) => [id, byId(id).value]));
-  }
-  for (const group of byId("algorithm").querySelectorAll("optgroup")) {
-    group.hidden = group.disabled = (group.id === "fleet-methods") !== fleet;
-  }
-  for (const [id, value] of Object.entries(defaults)) {
-    const field = byId(id);
-    field.disabled = stocked && !(fleet && id === "algorithm");
-    if (stocked) field.value = value;
-    else if (navigationSettings) field.value = navigationSettings[id];
-  }
-  if (!stocked) navigationSettings = null;
-  const note = byId("environment-note");
-  note.hidden = !stocked;
-  const environmentNotes = {
-    stocked_racks: "Wait at the requested bay to load the tote, then deliver to the dock.",
-    charging_dock: "Wait at the charging dock to recharge. Training uses both starting charges.",
-    pack_and_stage: "Pick the item, wait at the packing station, then take the carton to outbound staging.",
-    multiple_layouts: "Train a DQN on one or two floors. The offset cross-aisle is reserved for frozen-policy evaluation.",
-    shared_aisles: "A scripted AMR replenishes a bay and returns to parking while the DQN handles the order.",
-    two_learning_robots: "Each AMR fills one order. IPPO trains with a local critic per AMR. MAPPO trains with a critic that sees both.",
-    continuous_fulfillment: "An 80-tick shift releases orders in waves. AMRs wait in marked bays for one packing slot.",
-  };
-  note.textContent = environmentNotes[environment] ?? "";
-  byId("warm-start-option").textContent = packing ? "Warm start with packing practice" : "Warm start from V1";
-  byId("training-start-setting").hidden = !warmStart;
+  const defaultAlgorithm = layouts || shared ? "dqn" : "q_learning";
+  byId("algorithm").value = selectedAlgorithms.get(environment) ?? defaultAlgorithm;
+  updateEnvironmentNote(environment, byId("algorithm").value);
   byId("layout-training-setting").hidden = !layouts;
-  byId("traffic-setting").hidden = shared || fleet;
-  const trainingNote = byId("training-start-note");
-  trainingNote.textContent = packing
-    ? "Warm start uses the first half of the episodes to practice packing without battery limits. The chart and grid show V3."
-    : "Warm start uses the first half of the episodes on V1. The chart and grid show V2.";
-  trainingNote.hidden = !warmStart || byId("training-start").value !== "warm";
   byId("charge-preview-setting").hidden = !charging || (shared && byId("aisle-preview").value !== "carton");
   byId("preview-floor-setting").hidden = !layouts;
   byId("aisle-preview-setting").hidden = !shared;
+  showRewardWeights();
   showHyperparameters();
 }
 
@@ -241,26 +299,37 @@ function refreshControls() {
   byId("evaluation-floor-setting").hidden = !hasLayouts(runConfig?.environment);
   byId("evaluation-floor").disabled = pending || running || !history.length;
   byId("fleet-replay-settings").hidden = !hasFleet(runConfig?.environment);
+  byId("replay-settings").hidden = byId("evaluation-floor-setting").hidden && byId("fleet-replay-settings").hidden;
   byId("fleet-case").disabled = byId("fleet-policy-mode").disabled = byId("evaluation-floor").disabled;
   byId("monitor-settings").disabled = pending || running;
   episodeGrid.setTrainingPaused(paused || status === "Starting");
+  rewardWeightSettings.disabled = settings.disabled;
   hyperparameterSettings.disabled = settings.disabled;
-  byId("paused-note").hidden = !paused;
-  byId("exposure").disabled = byId("profile").value !== "balanced";
-  byId("start").disabled = !world || pending || running;
-  setLabeledIcon(byId("start"), runId ? "Start new run" : "Start training", "play");
-  byId("pause").disabled = (!running && !paused) || (paused && pending);
-  setLabeledIcon(byId("pause"), paused ? "Resume training" : "Pause training", paused ? "play" : "pause");
+  byId("config-presets").disabled = settings.disabled;
+  refreshTuningControls();
+  const configurationNote = byId("configuration-note");
+  configurationNote.hidden = !runId;
+  configurationNote.textContent = paused
+    ? "Training is paused. Edits apply to a new run. Resuming uses the original settings."
+    : running ? "Pause training to edit settings for a new run." : "Training settings apply to the next run.";
+  byId("start").hidden = running || paused;
+  byId("start-config").hidden = running;
+  for (const id of ["start", "start-config"]) {
+    byId(id).disabled = !world || pending || running;
+    setLabeledIcon(byId(id), runId ? "Start new run" : "Start training", "play");
+  }
+  byId("pause").hidden = !running && !paused;
+  byId("pause").disabled = paused && pending;
+  setLabeledIcon(byId("pause"), paused ? "Resume" : "Pause", paused ? "play" : "pause");
   byId("replay").disabled = pending || running || !history.length;
+  byId("warehouse-preview").disabled = !world;
   byId("export").disabled = !history.length;
   byId("follow").disabled = !latestTrace;
   const tone = running ? "active" : status === "Complete" ? "success" : "";
   const statusIcon = ({ Training: "dot", Starting: "dot", Paused: "pause",
     Complete: "check", Disconnected: "alert", Loading: "clock" })[status];
-  for (const id of ["status", "curve-status"]) {
-    setLabeledIcon(byId(id), status, statusIcon);
-    byId(id).dataset.tone = tone;
-  }
+  setLabeledIcon(byId("status"), status, statusIcon);
+  byId("status").dataset.tone = tone;
   const emptyMessage = emptyChartMessages[status === "Starting" ? "Training" : status];
   if (!history.length && emptyMessage) {
     const [title, note] = emptyMessage;
@@ -269,7 +338,104 @@ function refreshControls() {
       setLabeledIcon(heading, title, statusIcon ?? "chart");
       byId("chart-empty-note").textContent = note;
     }
-    byId("chart-setup-link").hidden = status !== "Ready" && !paused;
+  }
+}
+
+function refreshRunSummary() {
+  const names = ["environment", "algorithm"].map((id) => runConfig
+    ? Array.from(byId(id).options).find((item) => item.value === runConfig[id]).text
+    : byId(id).selectedOptions[0].text);
+  byId("run-summary").textContent = names.join(" · ");
+}
+
+function tuningKey(config) {
+  return JSON.stringify([config.environment, config.algorithm, config.seed, config.episodes, config.reward_weights]);
+}
+
+function tuningChanges(baseline, config) {
+  return hyperparameterFieldsFor(config.environment, config.algorithm)
+    .filter(({ name }) => baseline.config[name] !== config[name]);
+}
+
+function refreshTuningControls() {
+  const environment = byId("environment").value;
+  const panel = byId("tuning-comparison");
+  panel.hidden = !hasFleet(environment) || !hyperparameterFieldsFor(environment, byId("algorithm").value).length;
+  if (panel.hidden) return;
+
+  const fleetRun = runConfig?.environment === environment && runConfig.algorithm === byId("algorithm").value;
+  const baseline = fleetRun ? tuningBaselines.get(tuningKey(runConfig)) : undefined;
+  const hasComparison = fleetRun && tunedEvaluation;
+  const sameSettings = baseline && !tuningChanges(baseline, runConfig).length;
+  const evaluate = byId("evaluate-tuning");
+  evaluate.textContent = baseline ? "Compare with baseline" : "Save as baseline";
+  evaluate.disabled = pending || status !== "Complete" || !fleetRun || !!sameSettings || !!hasComparison;
+  byId("clear-tuning").hidden = !baseline;
+  byId("clear-tuning").disabled = pending || status === "Training";
+  byId("tuning-results").hidden = !baseline;
+  byId("tuning-changes").hidden = !hasComparison;
+
+  let message = "Finish training, then save the run as a baseline. Change the hyperparameters and train again.";
+  if (hasComparison) {
+    message = `${tunedEvaluation.trials.length} sampled replays per run on the same scenarios and evaluation seeds.`;
+  } else if (baseline) {
+    message = sameSettings
+      ? "Baseline saved in this tab. Change the hyperparameters and start a new run with the same setup."
+      : "Compare after training finishes. Both runs use the same algorithm, environment, seed, episode count, and reward.";
+  } else if (tuningBaselines.size && fleetRun && status === "Complete") {
+    message = "No baseline matches this setup. Restore the original algorithm, environment, seed, episode count, and reward, or save this run as another baseline.";
+  }
+  const note = byId("tuning-status");
+  if (note.textContent !== message) note.textContent = message;
+}
+
+function renderTuningResults() {
+  const table = byId("tuning-results");
+  const changes = byId("tuning-changes");
+  const baseline = hasFleet(runConfig?.environment) ? tuningBaselines.get(tuningKey(runConfig)) : undefined;
+  table.hidden = !baseline;
+  changes.hidden = !tunedEvaluation;
+  if (!baseline) return;
+
+  table.caption.textContent = `${runConfig.algorithm.toUpperCase()} · ${number(runConfig.episodes, 0)} episodes · seed ${runConfig.seed}`;
+  const count = (trials, predicate) => trials.filter(predicate).length;
+  const mean = (trials, field) => trials.reduce((sum, trial) => sum + trial[field], 0) / trials.length;
+  const workloadMean = (trials, workload) => mean(trials.filter((trial) => trial.workload === workload), "throughput");
+  const shift = hasShift(runConfig.environment);
+  const metrics = shift ? [
+    ["Paced orders / 100 ticks", (trials) => workloadMean(trials, "paced"), 2, 1],
+    ["Burst orders / 100 ticks", (trials) => workloadMean(trials, "burst"), 2, 1],
+    ["Mean end backlog", (trials) => mean(trials, "backlog"), 2, -1],
+  ] : [
+    ["Both orders completed", (trials) => count(trials, completed), 0, 1],
+    ["Minimum-time matches", (trials) => count(trials, (trial) => completed(trial) && trial.steps === trial.optimal_steps), 0, 1],
+  ];
+  metrics.push(["Mean stall ticks", (trials) => mean(trials, "stall_ticks"), 2, -1]);
+  const values = metrics.map(([label, measure, precision, direction]) => [
+    label, measure(baseline.trials), tunedEvaluation ? measure(tunedEvaluation.trials) : null,
+    precision, direction, !shift && precision === 0 ? ` / ${baseline.trials.length}` : "",
+  ]);
+  values.push(["Training ticks", baseline.training_ticks, tunedEvaluation?.training_ticks ?? null, 0, 0, ""]);
+
+  table.tBodies[0].replaceChildren(...values.map(([label, before, after, precision, direction, suffix]) => {
+    const row = document.createElement("tr");
+    const heading = document.createElement("th");
+    heading.scope = "row";
+    heading.textContent = label;
+    row.append(heading);
+    const difference = after === null ? null : Number((after - before).toFixed(precision));
+    row.insertCell().textContent = `${number(before, precision)}${suffix}`;
+    row.insertCell().textContent = after === null ? "—" : `${number(after, precision)}${suffix}`;
+    const delta = row.insertCell();
+    delta.textContent = difference === null ? "—" : signed(difference);
+    if (direction * difference > 0) delta.dataset.change = "better";
+    if (direction * difference < 0) delta.dataset.change = "worse";
+    return row;
+  }));
+  if (tunedEvaluation) {
+    const edits = tuningChanges(baseline, runConfig).map(({ name, label }) =>
+      `${label} ${baseline.config[name]} to ${runConfig[name]}`);
+    changes.textContent = edits.join(" · ");
   }
 }
 
@@ -366,7 +532,7 @@ function traceHeadings(frames, vehicle) {
 
 function vehicleHeadings(frames) {
   return Object.fromEntries(
-    ["robot", "forklift", "scripted_robot", "second_robot"].filter((vehicle) => frames[0][vehicle])
+    ["robot", "scripted_robot", "second_robot"].filter((vehicle) => frames[0][vehicle])
       .map((vehicle) => [vehicle, traceHeadings(frames, vehicle)]),
   );
 }
@@ -379,22 +545,6 @@ function vehiclePose(frames, targetTick, fraction, vehicle, headings) {
   const turn = headings[targetTick] - headings[previousTick];
   const angle = headings[previousTick] + Math.atan2(Math.sin(turn), Math.cos(turn)) * fraction;
   return { position, angle };
-}
-
-function drawForklift(context, pose) {
-  context.save();
-  context.translate(...pose.position);
-  context.rotate(pose.angle);
-  context.fillStyle = "#141e19";
-  context.fillRect(-12, -11, 19, 22);
-  context.fillStyle = mapOrange;
-  context.fillRect(-12, -8, 21, 16);
-  context.fillRect(9, -7, 9, 3);
-  context.fillRect(9, 4, 9, 3);
-  context.fillStyle = "#503323";
-  context.fillRect(-5, -5, 8, 10);
-  context.fillRect(6, -10, 3, 20);
-  context.restore();
 }
 
 function drawRobot(context, pose, carryingParcel, arrived, color = mapLime) {
@@ -477,7 +627,6 @@ function paintTrace(context, frames, directions, targetTick, fraction, feedbackP
   const frame = frames[fraction === 1 ? targetTick : Math.max(0, targetTick - 1)];
   const floor = floorPlan(frame.layout);
   const robot = vehiclePose(frames, targetTick, fraction, "robot", directions.robot);
-  const forklift = frame.forklift && vehiclePose(frames, targetTick, fraction, "forklift", directions.forklift);
   context.drawImage(floorLayerFor(frame.layout), 0, 0, mapSize, mapSize);
   context.lineCap = "round";
   context.lineJoin = "round";
@@ -513,17 +662,6 @@ function paintTrace(context, frames, directions, targetTick, fraction, feedbackP
       drawStation(context, point, `PICK ${bay}`, "#3c5145", color);
     }
   }
-  if (forklift) {
-    context.beginPath();
-    context.moveTo(...cellCenter(world.patrol[0]));
-    for (const point of world.patrol.slice(1)) context.lineTo(...cellCenter(point));
-    context.closePath();
-    context.setLineDash([3, 6]);
-    context.strokeStyle = "#cc946e";
-    context.lineWidth = 2;
-    context.stroke();
-    context.setLineDash([]);
-  }
   if (previewFrames.has(frames) || (mode === "reference" && !frame.fleet)) {
     context.beginPath();
     context.moveTo(...robot.position);
@@ -544,9 +682,9 @@ function paintTrace(context, frames, directions, targetTick, fraction, feedbackP
     context.stroke();
   }
   const arrived = completed(frame) || frame.tick === frame.delivery_tick;
-  const failed = frame.outcome === "collision" || frame.outcome === "depleted";
+  const failed = frame.outcome === "depleted";
   const [horizontal, vertical] = robot.position;
-  if (arrived || failed || frame.exposure || frame.blocked || frame.primary_denied) {
+  if (arrived || failed || frame.blocked || frame.primary_denied) {
     const color = failed ? "#ff8c7c" : arrived ? mapLime : mapOrange;
     context.strokeStyle = color;
     context.lineWidth = 1.5;
@@ -562,7 +700,6 @@ function paintTrace(context, frames, directions, targetTick, fraction, feedbackP
       context.globalAlpha = 1;
     }
   }
-  if (forklift) drawForklift(context, forklift);
   if (frame.scripted_robot) {
     const scripted = vehiclePose(frames, targetTick, fraction, "scripted_robot", directions.scripted_robot);
     drawRobot(context, scripted, !frame.replenished, frame.script_parked, mapBlue);
@@ -615,7 +752,7 @@ function paintChart() {
   context.textBaseline = "middle";
 
   const lowest = Math.floor(Math.min(-100, ...history.map((result) => result.reward)) / 50) * 50;
-  const highest = Math.max(100, Math.ceil(-lowest / 250) * 50);
+  const highest = Math.max(100, Math.ceil(Math.max(...history.map((result) => result.reward)) / 50) * 50);
   const ticks = [lowest, 0, highest];
   const left = Math.ceil(Math.max(...ticks.map((value) => context.measureText(signed(value)).width))) + 8;
   const right = width - 5;
@@ -668,6 +805,31 @@ function paintChart() {
   context.lineWidth = 2.25;
   context.lineJoin = "round";
   context.stroke();
+  const selected = episodeGrid.selected?.episode;
+  if (selected) {
+    const [horizontal, vertical] = coordinates(selected.episode, selected.reward);
+    context.beginPath();
+    context.moveTo(horizontal, top);
+    context.lineTo(horizontal, bottom);
+    context.lineWidth = 1;
+    context.strokeStyle = style.getPropertyValue("--green").trim();
+    context.stroke();
+    context.beginPath();
+    context.arc(horizontal, vertical, 5, 0, Math.PI * 2);
+    context.fillStyle = context.strokeStyle;
+    context.fill();
+    context.lineWidth = 2;
+    context.strokeStyle = style.getPropertyValue("--surface").trim();
+    context.stroke();
+  }
+}
+
+function refreshCurveSelection() {
+  const result = episodeGrid.selected?.episode;
+  const selection = byId("curve-selection");
+  selection.hidden = !result;
+  selection.textContent = result ? `Episode ${number(result.episode, 0)} · Return ${signed(result.reward)}` : "";
+  paintChart();
 }
 
 function refreshMetrics() {
@@ -698,10 +860,9 @@ function refreshMetrics() {
   }
   setLabeledIcon(byId("outcome"), count ? outcomeLabel(latest) : "—", outcomeIcons[latest?.outcome]);
   byId("outcome").dataset.tone = completed(latest) ? "success"
-    : ["collision", "depleted"].includes(latest?.outcome) ? "failure" : latest ? "active" : "";
+    : latest?.outcome === "depleted" ? "failure" : latest ? "active" : "";
   byId("steps").textContent = count ? latest.steps : "—";
   byId("energy").textContent = count ? number(latest.energy, 2) : "—";
-  byId("exposures").textContent = count ? latest.exposures : "—";
   const shared = latest?.release_tick != null;
   const fleet = latest?.orders_completed != null;
   const shift = latest?.released != null;
@@ -771,11 +932,14 @@ function describeShift(shift) {
   }));
 }
 
+function transitionReward(frame) {
+  return Object.values(frame.rewards).reduce((sum, value) => sum + value, 0);
+}
+
 function describeTick() {
   const frame = trace[tick];
   if (!frame) return;
   const floor = floorPlan(frame.layout);
-  byId("tick").textContent = String(frame.tick).padStart(2, "0");
   scrub.value = tick;
   scrub.setAttribute("aria-valuetext", `Tick ${frame.tick} of ${trace.at(-1).tick}`);
   byId("trace-limit").textContent = `${tick} / ${trace.length - 1}`;
@@ -789,7 +953,6 @@ function describeTick() {
   const staged = frame.fleet && frame.outcome === "running" && frame.fleet.some((robot) => robot.delivery_tick === tick);
   const events = [[action, frame.action === "Wait" ? "pause" : frame.action?.toLowerCase() ?? "play"],
     [frame.blocked && "Blocked move", "blocked", "warning"],
-    [frame.exposure && "Forklift exposure", "exposure", "warning"],
     [conflictLabels[frame.conflict], "blocked", "warning"],
     [frame.primary_denied && "Order AMR denied", "blocked", "warning"],
     [frame.scripted_denied && "Replenishment AMR denied", "blocked", "warning"],
@@ -810,18 +973,17 @@ function describeTick() {
     return chip;
   }));
   eventReadout.dataset.tone = completed(frame) || droppedOff ? "success" : outcomeIcons[frame.outcome] ? "failure"
-    : frame.blocked || frame.exposure || frame.conflict ? "warning" : "";
-  byId("step-reward").textContent = tick ? signed(Object.values(frame.rewards).reduce((sum, value) => sum + value, 0)) : "—";
+    : frame.blocked || frame.conflict ? "warning" : "";
+  byId("step-reward").textContent = tick ? signed(transitionReward(frame)) : "—";
+  byId("cumulative-reward").textContent = signed(cumulativeRewards[tick]);
   for (const output of document.querySelectorAll("[data-term]")) {
     output.textContent = tick ? signed(frame.rewards[output.dataset.term] ?? 0) : "—";
   }
   const location = ([column, row]) => `column ${String.fromCharCode(65 + column)}, row ${row + 1}`;
-  const forklift = frame.forklift ? ` Forklift at ${location(frame.forklift)}.` : "";
   const aisleStatus = byId("aisle-status");
   aisleStatus.hidden = !frame.scripted_robot;
   byId("scripted-robot-key").hidden = !frame.scripted_robot;
   byId("second-robot-key").hidden = !frame.fleet;
-  byId("forklift-map-key").hidden = Boolean(frame.scripted_robot || frame.fleet);
   byId("fleet-first-status").hidden = byId("fleet-second-status").hidden = !frame.fleet;
   describeShift(frame.shift);
   let scripted = "";
@@ -853,7 +1015,7 @@ function describeTick() {
     ` Packing station at ${location(floor.packing_station)}. Outbound staging at ${location(floor.dock)}.`;
   const robots = frame.fleet ? describeFleet(frame, location) : `Robot at ${location(frame.robot)}.`;
   const cargo = usesPhaseMap(frame) ? "" : frame.delivery_tick == null ? " Carrying the parcel." : " Parcel at the dock.";
-  map.setAttribute("aria-label", `${floor.name} floor. Tick ${frame.tick}. ${robots}${forklift}${scripted}${order}${battery}${packing}${cargo} ${events.map(([label]) => label).join(". ")}.`);
+  map.setAttribute("aria-label", `${floor.name} floor. Tick ${frame.tick}. ${robots}${scripted}${order}${battery}${packing}${cargo} ${events.map(([label]) => label).join(". ")}.`);
 }
 
 function suspendPlaybackFrames() {
@@ -863,7 +1025,7 @@ function suspendPlaybackFrames() {
 }
 
 function queuePlaybackFrame() {
-  if (playing && playbackVisible && !document.hidden && !playbackFrame) {
+  if (playing && playbackVisible && !document.hidden && !playbackFrame && !configDialog.open && !analysisSheet.open) {
     playbackFrame = requestAnimationFrame(animate);
   }
 }
@@ -874,10 +1036,34 @@ function stopPlayback() {
   setLabeledIcon(play, "Play trace", "play");
 }
 
-function setTrace(frames, label, autoplay, duration = 270, mode = "episode") {
+function setTrace(frames, label, autoplay, duration = 270, mode = "episode", result = null) {
   stopPlayback();
   if (!frames?.length) return;
+  byId("jump-outcome-status").textContent = "";
+  byId("jump-to-outcome").hidden = mode === "preview" || frames.length < 2;
+  byId("warehouse-preview").hidden = mode === "preview";
+  player.querySelector(".preview-settings").hidden = mode !== "preview";
+  byId("follow").hidden = mode !== "preview" && mode !== "episode";
+  if (mode !== "grid") {
+    episodeGrid.clearSelection();
+    refreshCurveSelection();
+  }
+  const evaluation = mode === "policy" || mode === "reference";
+  byId("reference").hidden = mode !== "policy" || !referenceTrace;
+  byId("replay-evaluation").hidden = !evaluation || byId("policy-evaluation").hidden;
+  const metrics = byId("selected-episode-metrics");
+  metrics.hidden = !result;
+  metrics.textContent = result ? `Energy used ${number(result.energy, 2)}` : "";
+  byId("floor-heading").textContent = ({
+    grid: "Episode preview", episode: "Latest training episode", preview: "Warehouse map",
+    policy: "Trained policy replay", reference: "Reference route",
+  })[mode];
   trace = frames;
+  let reward = 0;
+  cumulativeRewards = frames.map((frame, index) => {
+    if (index > 0) reward += transitionReward(frame);
+    return reward;
+  });
   traceMode = mode;
   if (usesPhaseMap(frames[0])) headings = vehicleHeadings(frames);
   tick = 0;
@@ -887,9 +1073,6 @@ function setTrace(frames, label, autoplay, duration = 270, mode = "episode") {
   scrub.disabled = frames.length < 2;
   play.disabled = frames.length < 2;
   byId("trace-title").textContent = label;
-  const patrol = frames.some((frame) => frame.forklift);
-  byId("map-key-patrol").hidden = !patrol;
-  byId("map-key-exposure").hidden = !patrol;
   byId("map-key-return").hidden = mode === "reference" || !frames.some((frame) => frame.delivery_tick != null && frame.tick > frame.delivery_tick);
   byId("map-key-outbound").hidden = mode === "reference";
   byId("map-key-reference").hidden = mode !== "reference" || Boolean(frames[0].fleet);
@@ -899,18 +1082,56 @@ function setTrace(frames, label, autoplay, duration = 270, mode = "episode") {
   if (autoplay) startPlayback();
 }
 
+function positionConfiguration() {
+  const anchor = configure.getBoundingClientRect();
+  configDialog.style.setProperty("--dialog-top", `${anchor.bottom + 8}px`);
+  configDialog.style.setProperty("--dialog-edge", `${anchor.right}px`);
+}
+
+function openConfiguration() {
+  if (configDialog.open) return;
+  closeAnalysis();
+  positionConfiguration();
+  configure.focus({ preventScroll: true });
+  configDialog.showModal();
+  suspendPlaybackFrames();
+}
+
+function openAnalysis(region, title) {
+  if (!mobileLayout.matches || analysisSheet.open) return;
+  byId("analysis-sheet-heading").textContent = title;
+  analysisRegion = region;
+  analysisSheet.append(region);
+  analysisSheet.showModal();
+  suspendPlaybackFrames();
+}
+
+function restoreAnalysis() {
+  if (!analysisRegion) return;
+  if (analysisRegion.id === "learning-region") analysisPane.prepend(analysisRegion);
+  else analysisPane.append(analysisRegion);
+  analysisRegion = null;
+}
+
+function closeAnalysis() {
+  if (analysisSheet.open) analysisSheet.close();
+  restoreAnalysis();
+}
+
 function inspectGridTrace({ episode, frames }) {
   following = false;
   queuedTrace = null;
-  setTrace(frames, trainingTraceLabel(episode), false);
-  const heading = byId("floor-heading");
-  heading.focus({ preventScroll: true });
-  heading.scrollIntoView({ block: "start" });
+  setTrace(frames, trainingTraceLabel(episode), false, 270, "grid", episode);
+  refreshCurveSelection();
+  if (analysisSheet.open) {
+    closeAnalysis();
+    byId("floor-heading").focus({ preventScroll: true });
+  }
 }
 
 function terminalFeedback() {
   const frame = trace[tick];
-  return tick === trace.length - 1 && (completed(frame) || ["collision", "depleted"].includes(frame?.outcome)) && !motion.matches;
+  return tick === trace.length - 1 && (completed(frame) || frame?.outcome === "depleted") && !motion.matches;
 }
 
 function paintCurrentMap() {
@@ -928,11 +1149,11 @@ function finishPlayback() {
   if (following && queuedTrace) {
     const nextTrace = queuedTrace;
     queuedTrace = null;
-    setTrace(nextTrace.frames, nextTrace.label, true, 110);
+    setTrace(nextTrace.frames, nextTrace.label, true, 110, "episode", nextTrace.result);
   }
 }
 
-function previewMission(environment, roundTrip) {
+function previewMission(environment) {
   following = false;
   queuedTrace = null;
   if (hasShift(environment)) {
@@ -968,10 +1189,14 @@ function previewMission(environment, roundTrip) {
     return;
   }
   const stocked = environment === "stocked_racks";
-  const frames = stocked ? world.stocked_racks_demo : roundTrip ? world.round_trip_demo : world.demo;
-  const mission = stocked ? "pick and deliver" : roundTrip ? "dock and back" : "dock only";
+  const frames = stocked ? world.stocked_racks_demo : world.round_trip_demo;
+  const mission = stocked ? "pick and deliver" : "dock and back";
   previewFrames.add(frames);
-  setTrace(frames, `Shortest-path preview · ${mission} · no traffic`, false, 270, "preview");
+  setTrace(frames, `Shortest-path preview · ${mission}`, false, 270, "preview");
+}
+
+function previewWarehouse() {
+  previewMission(byId("environment").value);
 }
 
 function animate(timestamp) {
@@ -1032,9 +1257,8 @@ async function advance() {
     }
     if (result.frames) {
       const latest = history.at(-1);
-      const firstTrace = latestTrace === null;
-      latestTrace = { frames: result.frames, label: trainingTraceLabel(latest) };
-      if (firstTrace || (following && !playing)) setTrace(latestTrace.frames, latestTrace.label, following, 110);
+      latestTrace = { frames: result.frames, label: trainingTraceLabel(latest), result: latest };
+      if (following && !playing) setTrace(latestTrace.frames, latestTrace.label, !motion.matches, 110, "episode", latest);
       else if (following) queuedTrace = latestTrace;
       episodeGrid.record(latest, result.frames, result.complete);
     }
@@ -1051,28 +1275,148 @@ async function advance() {
   }
 }
 
+const presetSelect = byId("saved-presets");
+const presetName = byId("preset-name");
+const presetStatus = byId("preset-status");
+const presetLoad = byId("load-preset");
+const presetPhase = byId("environment");
+const presetStoragePrefix = () => `warehouse-rl-lab:presets:v1:${presetPhase.value}:`;
+
+function presetFields() {
+  return [...document.querySelectorAll('#setup input[type="number"], #settings select, #monitor-settings select')]
+    .filter((field) => field !== presetPhase);
+}
+
+function canSavePresetField(field) {
+  return !field.matches(":disabled") && !field.closest("[hidden]");
+}
+
+function refreshPresets(selected = "") {
+  byId("preset-phase").textContent = `Saved for ${presetPhase.selectedOptions[0].label}`;
+  const options = [];
+  try {
+    const prefix = presetStoragePrefix();
+    for (let index = 0; index < localStorage.length; index++) {
+      const key = localStorage.key(index);
+      if (!key?.startsWith(prefix)) continue;
+      try {
+        const { name, values } = JSON.parse(localStorage.getItem(key));
+        if (typeof name === "string" && values && typeof values === "object") options.push(new Option(name, key));
+      } catch {
+        continue;
+      }
+    }
+    options.sort((first, second) => first.text.localeCompare(second.text));
+    presetSelect.replaceChildren(new Option(options.length ? "Choose a configuration" : "No saved configurations", ""), ...options);
+    if (options.some((option) => option.value === selected)) presetSelect.value = selected;
+    byId("save-preset").disabled = false;
+  } catch {
+    presetSelect.replaceChildren(new Option("Browser storage unavailable", ""));
+    byId("save-preset").disabled = true;
+  }
+  presetSelect.disabled = !options.length || byId("save-preset").disabled;
+  presetLoad.disabled = !presetSelect.value;
+}
+
+byId("save-preset").addEventListener("click", () => {
+  const name = presetName.value.trim();
+  if (!name) {
+    presetStatus.textContent = "Enter a name for this configuration.";
+    presetName.focus();
+    return;
+  }
+  const fields = presetFields().filter(canSavePresetField);
+  const invalid = fields.find((field) => !field.validity.valid);
+  if (invalid) {
+    presetStatus.textContent = "Correct the highlighted setting before saving.";
+    invalid.reportValidity();
+    return;
+  }
+  const key = `${presetStoragePrefix()}${name.toLowerCase()}`;
+  try {
+    if (localStorage.getItem(key) !== null) {
+      presetStatus.textContent = "This phase already has a configuration with that name.";
+      presetName.focus();
+      return;
+    }
+    const values = Object.fromEntries(fields.map((field) => [field.id, field.value]));
+    localStorage.setItem(key, JSON.stringify({ name, values }));
+  } catch {
+    presetStatus.textContent = "Could not save this configuration in browser storage.";
+    return;
+  }
+  presetName.value = "";
+  refreshPresets(key);
+  presetStatus.textContent = `Saved “${name}” in this browser.`;
+});
+
+presetName.addEventListener("keydown", (event) => {
+  if (event.key !== "Enter" || event.isComposing) return;
+  event.preventDefault();
+  byId("save-preset").click();
+});
+
+presetSelect.addEventListener("change", () => {
+  presetLoad.disabled = !presetSelect.value;
+  presetStatus.textContent = "";
+});
+
+presetLoad.addEventListener("click", () => {
+  try {
+    const { name, values } = JSON.parse(localStorage.getItem(presetSelect.value));
+    const remaining = new Map(Object.entries(values));
+    const apply = (field) => {
+      const value = remaining.get(field.id);
+      if (typeof value !== "string") return;
+      const previous = field.value;
+      field.value = value;
+      if (field.value !== value || !field.validity.valid || field.selectedOptions?.[0]?.matches(":disabled")) {
+        field.value = previous;
+        return;
+      }
+      remaining.delete(field.id);
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+      field.dispatchEvent(new Event("change", { bubbles: true }));
+    };
+    const algorithm = byId("algorithm");
+    if (canSavePresetField(algorithm)) apply(algorithm);
+    for (const field of presetFields()) {
+      if (canSavePresetField(field)) apply(field);
+    }
+    presetStatus.textContent = remaining.size
+      ? `Loaded “${name}”. Some saved settings are unavailable in this version.`
+      : `Loaded “${name}” for the next run.`;
+  } catch {
+    presetStatus.textContent = "Could not load this saved configuration.";
+    refreshPresets();
+  }
+});
+
+presetPhase.addEventListener("change", () => {
+  presetName.value = "";
+  presetStatus.textContent = "";
+  refreshPresets();
+});
+window.addEventListener("storage", (event) => {
+  if (event.key === null || event.key.startsWith(presetStoragePrefix())) refreshPresets(presetSelect.value);
+});
+refreshPresets();
+
 setup.addEventListener("submit", async (event) => {
   event.preventDefault();
   if (pending || status === "Training") return;
-  const hyperparameters = Object.fromEntries(
-    Array.from(hyperparameterFields.querySelectorAll("input"), (input) => [input.name, input.valueAsNumber]),
-  );
   const config = {
     episodes: byId("episodes").valueAsNumber,
     seed: byId("seed").valueAsNumber,
     environment: byId("environment").value,
     algorithm: byId("algorithm").value,
-    traffic: byId("traffic").value,
-    round_trip: byId("mission").value === "return",
-    profile: byId("profile").value,
-    exposure_cost: byId("profile").value === "balanced" ? byId("exposure").valueAsNumber : 0,
-    ...hyperparameters,
+    reward_weights: numericFieldValues(rewardWeightFields),
+    ...numericFieldValues(hyperparameterFields),
   };
   if (hasLayouts(config.environment)) config.layout_training = byId("layout-training").value;
-  else if (config.environment === "charging_dock" || config.environment === "pack_and_stage") {
-    config.warm_start = byId("training-start").value === "warm";
-  }
+  else if (usesWarmStart(config.environment, config.algorithm)) config.warm_start = true;
   const previousStatus = status;
+  configDialog.close();
   pending = true;
   status = "Starting";
   refreshControls();
@@ -1081,18 +1425,20 @@ setup.addEventListener("submit", async (event) => {
     const result = await request("start", config);
     runId = result.run_id;
     runConfig = result.config;
+    tunedEvaluation = undefined;
+    renderTuningResults();
     if (hasFleet(config.environment)) configureFleetCases(config.environment);
     byId("reference").textContent = hasShift(config.environment) ? "Play dispatch reference" : "Play fastest route";
     history.length = 0;
     averages.length = 0;
     total = runConfig.target_episodes ?? config.episodes;
-    following = false;
     latestTrace = null;
-    queuedTrace = null;
     clearEvaluation();
-    previewMission(config.environment, config.round_trip);
     status = "Training";
     episodeGrid.reset(total);
+    previewWarehouse();
+    following = true;
+    refreshRunSummary();
     refreshMetrics();
   } catch (error) {
     status = previousStatus;
@@ -1100,6 +1446,9 @@ setup.addEventListener("submit", async (event) => {
   } finally {
     pending = false;
     refreshControls();
+    if (event.submitter === byId("start") && status === "Training" && document.activeElement === document.body) {
+      byId("pause").focus({ preventScroll: true });
+    }
     scheduleBatch(0);
   }
 });
@@ -1114,43 +1463,94 @@ byId("pause").addEventListener("click", () => {
 });
 
 byId("algorithm").addEventListener("change", () => {
-  if (hasFleet(byId("environment").value)) fleetAlgorithm = byId("algorithm").value;
+  const environment = byId("environment").value;
+  const algorithm = byId("algorithm").value;
+  selectedAlgorithms.set(environment, algorithm);
+  updateEnvironmentNote(environment, algorithm);
   showHyperparameters();
 });
 byId("environment").addEventListener("change", () => {
   updateEnvironmentSettings();
-  previewMission(byId("environment").value, byId("mission").value === "return");
+  if (traceMode === "preview") previewWarehouse();
 });
-byId("training-start").addEventListener("change", () => {
-  byId("training-start-note").hidden = byId("training-start").value !== "warm";
-});
-byId("charge-preview").addEventListener("change", () => previewMission(byId("environment").value, false));
-byId("preview-floor").addEventListener("change", () => previewMission(byId("environment").value, false));
-byId("aisle-preview").addEventListener("change", () => previewMission(byId("environment").value, false));
+byId("charge-preview").addEventListener("change", previewWarehouse);
+byId("preview-floor").addEventListener("change", previewWarehouse);
+byId("aisle-preview").addEventListener("change", previewWarehouse);
 byId("evaluation-floor").addEventListener("change", clearEvaluation);
 byId("fleet-case").addEventListener("change", clearEvaluation);
 byId("fleet-policy-mode").addEventListener("change", clearEvaluation);
-byId("mission").addEventListener("change", () => {
-  if (!runId) previewMission(byId("environment").value, byId("mission").value === "return");
+byId("reset-reward-weights").addEventListener("click", () => {
+  rewardWeightEdits.delete(byId("environment").value);
+  showRewardWeights();
 });
+rewardWeightSettings.addEventListener("invalid", () => {
+  byId("reward-settings").open = true;
+}, true);
 byId("reset-hyperparameters").addEventListener("click", () => {
-  hyperparameterEdits.delete(byId("algorithm").value);
+  hyperparameterEdits.delete(hyperparameterKey());
   showHyperparameters();
 });
 hyperparameterSettings.addEventListener("invalid", () => {
   byId("advanced-settings").open = true;
 }, true);
+setup.addEventListener("invalid", openConfiguration, true);
+setup.addEventListener("change", refreshRunSummary);
 
-byId("profile").addEventListener("change", (event) => {
-  byId("profile-note").textContent = profileDescriptions[event.target.value];
-  refreshControls();
+configure.addEventListener("click", openConfiguration);
+byId("monitor-setup-link").addEventListener("click", openConfiguration);
+byId("close-config").addEventListener("click", () => configDialog.close());
+byId("open-episodes").addEventListener("click", () => openAnalysis(byId("episodes-region"), "Episodes"));
+byId("open-outcomes").addEventListener("click", () => openAnalysis(byId("learning-region"), "Learning outcomes"));
+byId("close-analysis").addEventListener("click", closeAnalysis);
+
+for (const dialog of [configDialog, analysisSheet]) {
+  dialog.addEventListener("click", (event) => {
+    if (event.target === dialog) dialog.close();
+  });
+  dialog.addEventListener("close", () => {
+    if (dialog === analysisSheet) restoreAnalysis();
+    queuePlaybackFrame();
+  });
+}
+
+byId("warehouse-preview").addEventListener("click", () => {
+  const selected = episodeGrid.selected && !mobileLayout.matches ? episodeGrid.selectionButton() : byId("floor-heading");
+  previewWarehouse();
+  selected.focus({ preventScroll: true });
 });
 
 function clearEvaluation() {
   byId("policy-evaluation").hidden = true;
+  byId("replay-evaluation").hidden = true;
+  byId("replay-evaluation").open = false;
   byId("reference").hidden = true;
   referenceTrace = null;
 }
+
+byId("evaluate-tuning").addEventListener("click", async () => {
+  const key = tuningKey(runConfig);
+  pending = true;
+  refreshControls();
+  showError("");
+  try {
+    const evaluation = await request("evaluate", { run_id: runId });
+    if (tuningBaselines.has(key)) tunedEvaluation = evaluation;
+    else tuningBaselines.set(key, { ...evaluation, config: runConfig });
+    renderTuningResults();
+  } catch (error) {
+    showError(error.message);
+  } finally {
+    pending = false;
+    refreshControls();
+  }
+});
+
+byId("clear-tuning").addEventListener("click", () => {
+  tuningBaselines.delete(tuningKey(runConfig));
+  tunedEvaluation = undefined;
+  renderTuningResults();
+  refreshControls();
+});
 
 function configureFleetCases(environment) {
   const menu = byId("fleet-case");
@@ -1167,11 +1567,11 @@ byId("reference").addEventListener("click", () => {
   if (!referenceTrace) return;
   following = false;
   queuedTrace = null;
-  episodeGrid.clearSelection();
   const suffix = hasLayouts(runConfig.environment) ? layoutSuffix(referenceTrace[0]) : "";
   const label = hasShift(runConfig.environment) ? "Centralized dispatch reference"
-    : hasFleet(runConfig.environment) ? "Fastest joint route" : "Fastest collision-free route";
+    : hasFleet(runConfig.environment) ? "Fastest joint route" : "Fastest route";
   setTrace(referenceTrace, `${label}${suffix} · ${referenceTrace.length - 1} ticks`, !motion.matches, 270, "reference");
+  byId("floor-heading").focus({ preventScroll: true });
 });
 
 byId("replay").addEventListener("click", async () => {
@@ -1195,7 +1595,7 @@ byId("replay").addEventListener("click", async () => {
     const shared = result.release_tick != null;
     const scope = shared ? "orders, starting charges, and release times"
       : result.battery_case ? "orders and starting charges"
-      : result.order ? "stocked-rack orders" : result.phase == null ? "the static scenario" : "forklift starting phases";
+      : result.order ? "stocked-rack orders" : "the static floor";
     const evaluation = byId("policy-evaluation");
     const depletions = missions.filter((mission) => mission.outcome === "depleted").length;
     const batterySummary = result.battery_case ? ` Battery depletions ${depletions}/${missions.length}.` : "";
@@ -1206,20 +1606,26 @@ byId("replay").addEventListener("click", async () => {
     if (hasShift(runConfig.environment)) {
       const group = missions.filter((mission) => mission.workload === result.workload);
       const mean = (field) => number(group.reduce((total, mission) => total + mission[field], 0) / group.length, 2);
-      const mode = byId("fleet-policy-mode").value === "sampled" ? "Sampled" : "Highest-probability";
+      const mode = byId("fleet-policy-mode").value === "sampled" ? "Sampled" : "Greedy";
       evaluation.textContent = `${mode} · ${workloadLabels[result.workload]} workload · ${group.length} trials. Mean ${mean("throughput")} orders per 100 ticks, ${mean("backlog")} orders in end backlog, ${mean("queue_wait_ticks")} order queue ticks. Replay staged ${result.orders_completed}/${result.released}. Dispatch reference staged ${result.reference_orders}/${result.released}.`;
     } else if (hasFleet(runConfig.environment)) {
       const sum = (field) => missions.reduce((total, mission) => total + mission[field], 0);
-      const mode = byId("fleet-policy-mode").value === "sampled" ? "Sampled" : "Highest-probability";
+      const mode = byId("fleet-policy-mode").value === "sampled" ? "Sampled" : "Greedy";
       evaluation.textContent = `${mode} policy completed both orders in ${successes.length}/${missions.length} trials. ${fastest.length}/${missions.length} matched the minimum time. Staged ${sum("orders_completed")}/${2 * missions.length} orders. Mean stationary ticks per AMR ${number(sum("first_waits") / missions.length)} / ${number(sum("second_waits") / missions.length)}. Denied moves ${sum("first_denials")} / ${sum("second_denials")}. Stall ticks ${sum("stall_ticks")}. Replay ${result.steps} ticks · joint reference ${result.optimal_steps} ticks.`;
     } else {
       evaluation.textContent = `${floorSummary}Completed ${successes.length}/${missions.length} across ${scope}. ${fastest.length}/${missions.length} matched the minimum time.${batterySummary}${parked} The replay took ${result.steps} ticks. The fastest completion takes ${result.optimal_steps}.`;
     }
     evaluation.hidden = false;
     referenceTrace = replay.reference;
-    byId("reference").hidden = false;
-    episodeGrid.clearSelection();
-    setTrace(replay.frames, `Policy replay after episode ${number(result.episode, 0)} · ${outcomeLabel(result)}${layoutSuffix(result)}`, !motion.matches);
+    const fleetContext = hasFleet(runConfig.environment) ? byId("fleet-case").selectedOptions[0].text : "";
+    const context = [
+      `Policy replay after episode ${number(result.episode, 0)}`,
+      outcomeLabel(result) + layoutSuffix(result),
+      fleetContext,
+      `Return ${signed(result.reward)}`,
+    ];
+    setTrace(replay.frames, context.filter(Boolean).join(" · "), !motion.matches, 270, "policy", result);
+    byId("floor-heading").focus({ preventScroll: true });
   } catch (error) {
     showError(error.message);
   } finally {
@@ -1241,10 +1647,10 @@ play.addEventListener("click", () => {
 
 byId("follow").addEventListener("click", () => {
   if (!latestTrace) return;
-  episodeGrid.clearSelection();
   following = !motion.matches;
   queuedTrace = null;
-  setTrace(latestTrace.frames, latestTrace.label, following, 110);
+  setTrace(latestTrace.frames, latestTrace.label, following, 110, "episode", latestTrace.result);
+  byId("floor-heading").focus({ preventScroll: true });
 });
 
 motion.addEventListener("change", () => {
@@ -1256,14 +1662,29 @@ motion.addEventListener("change", () => {
   paintMap(tick);
 });
 
-scrub.addEventListener("input", () => {
+function seekTrace(targetTick) {
   following = false;
   queuedTrace = null;
   stopPlayback();
-  tick = Number(scrub.value);
+  tick = targetTick;
   stepProgress = 0;
+  byId("jump-outcome-status").textContent = "";
   describeTick();
   paintMap(tick);
+}
+
+scrub.addEventListener("input", () => seekTrace(Number(scrub.value)));
+
+mobileLayout.addEventListener("change", () => {
+  if (!mobileLayout.matches) closeAnalysis();
+});
+window.addEventListener("resize", () => {
+  if (configDialog.open) positionConfiguration();
+});
+
+byId("jump-to-outcome").addEventListener("click", () => {
+  seekTrace(trace.length - 1);
+  byId("jump-outcome-status").textContent = `${outcomeLabel(trace[tick])} at tick ${number(tick, 0)}.`;
 });
 
 document.addEventListener("visibilitychange", () => {
@@ -1278,7 +1699,7 @@ new IntersectionObserver(([entry]) => {
 }).observe(map.closest(".floor-panel"));
 
 byId("export").addEventListener("click", () => {
-  const fields = ["episode", "outcome", "reward", "steps", "delivery_tick", "phase", "energy", "exposures", "blocked", "waits", "epsilon"];
+  const fields = ["episode", "outcome", "reward", "steps", "delivery_tick", "energy", "blocked", "waits", "epsilon"];
   if (runConfig.environment !== "navigation") fields.push("order", "pickup_tick");
   if (hasBattery(runConfig.environment)) {
     fields.push("battery_case", "initial_charge", "end_charge", "charge_ticks", "charge_added");
@@ -1298,11 +1719,13 @@ byId("export").addEventListener("click", () => {
         "second_pickup_tick", "second_pack_tick", "second_delivery_tick");
     }
   }
-  const terms = ["Delivery", "Time", "Energy", "Exposure", "Blocked", "Failure"];
-  const configKeys = Object.keys(runConfig);
+  const terms = ["Delivery", "Time", "Energy", "Blocked", "Failure"];
+  const { reward_weights: rewardWeights, ...settings } = runConfig;
+  const configKeys = [...Object.keys(settings), ...Object.keys(rewardWeights).map((weight) => `weight_${weight}`)];
   const headings = [...fields, ...terms.map((term) => `reward_${term.toLowerCase()}`), ...configKeys];
   const rows = history.map((result) => [
-    ...fields.map((field) => result[field]), ...terms.map((term) => result.breakdown[term]), ...Object.values(runConfig),
+    ...fields.map((field) => result[field]), ...terms.map((term) => result.breakdown[term]),
+    ...Object.values(settings), ...Object.values(rewardWeights),
   ].join(","));
   const file = new Blob([[headings.join(","), ...rows].join("\r\n")], { type: "text/csv;charset=utf-8" });
   const url = URL.createObjectURL(file);
@@ -1314,6 +1737,7 @@ byId("export").addEventListener("click", () => {
 });
 
 new ResizeObserver(paintChart).observe(chart);
+curvePanel.addEventListener("toggle", paintChart);
 new ResizeObserver(() => {
   const previousWidth = map.width;
   warehouseMap?.resize(map);
@@ -1334,9 +1758,11 @@ Promise.all([request("warehouse"), request("hyperparameters")]).then(([data, sch
     ));
   }
   updateEnvironmentSettings();
+  byId("reward-settings").hidden = false;
   byId("advanced-settings").hidden = false;
   status = "Ready";
-  previewMission(byId("environment").value, byId("mission").value === "return");
+  previewWarehouse();
+  refreshRunSummary();
   refreshMetrics();
   refreshControls();
 }).catch((error) => {

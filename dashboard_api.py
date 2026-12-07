@@ -1,11 +1,12 @@
-import math
+from dataclasses import asdict, replace
 from uuid import uuid4
 
-from fleet import FLEET_ALGORITHMS, FLEET_CASES, FLEET_CHARGERS, FleetRun, fleet_reference
+from agents import FleetPPOSettings
+from fleet import FLEET_CASES, FLEET_CHARGERS, FLEET_Q_LEARNING_DEFAULTS, FleetRun, fleet_reference
 from fulfillment import CASES as SHIFT_CASES, CELLS as SHIFT_CELLS, QUEUE_BAYS, FulfillmentRun, fulfillment_reference
 from warehouse import (
     AGENTS, BATTERY_CAPACITY, BATTERY_STARTS, CHARGER, DOCK, ENERGY_SCALE, EXPLORATION_DEFAULTS,
-    FLOOR_PLANS, HELD_OUT_LAYOUT, LAYOUT, PACKING_STATION, PATROL, PICK_BAYS, PROFILES, REPLENISHMENT_ROUTE,
+    FLOOR_PLANS, HELD_OUT_LAYOUT, LAYOUT, PACKING_STATION, PICK_BAYS, REPLENISHMENT_ROUTE,
     REPLENISHMENT_STEP, START, TABULAR_DEFAULTS, TrainingRun, demo_route, shared_aisle_previews,
 )
 
@@ -16,25 +17,49 @@ HYPERPARAMETER_FIELDS = {
     "epsilon_min": ("Minimum exploration (ε)", 0, 1, "The lowest probability of choosing a random action."),
     "decay_fraction": ("Exploration decay fraction", 0, 1, "Fraction of the run used to reduce exploration from 1 toward 0, stopping at minimum ε."),
     "initial_q": ("Initial Q-value", -1000, 1000, "Starting value for each state–action pair before learning."),
+    "actor_learning_rate": ("Actor learning rate", 0, 0.05, "Step size for updating action preferences."),
+    "critic_learning_rate": ("Critic learning rate", 0, 0.1, "Step size for updating value estimates."),
+    "gae_lambda": ("Advantage smoothing (λ)", 0, 1, "How much advantage estimates carry forward information from later steps."),
+    "clip_ratio": ("PPO clipping (±)", 0, 0.5, "Allowed change in the probability ratio before clipping applies."),
+    "epochs": ("Passes per update", 1, 10, "Number of passes over the collected episodes."),
+    "rollout_episodes": ("Episodes per update", 1, 50, "Number of episodes collected before updating the policy."),
 }
+INTEGER_HYPERPARAMETERS = ("epochs", "rollout_episodes")
+FLEET_PPO_DEFAULTS = asdict(FleetPPOSettings())
+MIN_REWARD_WEIGHT = 0
+MAX_REWARD_WEIGHT = 1000
 
 
 def training_hyperparameters():
-    return {
+    fields = {
         algorithm: [
             {"name": name, "label": label, "description": description, "min": lower, "max": upper,
-             "default": defaults[name]}
+             "default": defaults[name], **({"step": 1} if name in INTEGER_HYPERPARAMETERS else {})}
             for name, (label, lower, upper, description) in HYPERPARAMETER_FIELDS.items()
             if name in defaults
         ]
-        for algorithm, defaults in {**TABULAR_DEFAULTS, "dqn": EXPLORATION_DEFAULTS}.items()
+        for algorithm, defaults in {
+            **TABULAR_DEFAULTS, "dqn": EXPLORATION_DEFAULTS, "fleet:ppo": FLEET_PPO_DEFAULTS,
+        }.items()
     }
+    for field in fields["q_learning"]:
+        fleet_default = FLEET_Q_LEARNING_DEFAULTS[field["name"]]
+        if fleet_default != field["default"]:
+            field["fleet_default"] = fleet_default
+    return fields
 
 
 def warehouse_payload():
     return {
-        "layout": LAYOUT, "start": START, "dock": DOCK, "patrol": PATROL,
-        "demo": demo_route(), "round_trip_demo": demo_route(round_trip=True),
+        "layout": LAYOUT, "start": START, "dock": DOCK,
+        "reward_settings": {
+            "min": MIN_REWARD_WEIGHT, "max": MAX_REWARD_WEIGHT,
+            "defaults": {
+                environment: asdict(run_type_for(environment).reward_weights)
+                for environment in (*TrainingRun.environments, FleetRun.environment, FulfillmentRun.environment)
+            },
+        },
+        "round_trip_demo": demo_route(),
         "pick_bays": PICK_BAYS, "stocked_racks_demo": demo_route(order="CARTON"),
         "charger": CHARGER, "battery_capacity": BATTERY_CAPACITY / ENERGY_SCALE,
         "charging_demos": {case: demo_route(order="CARTON", battery_case=case) for case in BATTERY_STARTS},
@@ -70,14 +95,24 @@ def warehouse_payload():
     }
 
 
+def run_type_for(environment):
+    return {FleetRun.environment: FleetRun, FulfillmentRun.environment: FulfillmentRun}.get(environment, TrainingRun)
+
+
+def resolve_reward_weights(payload, defaults):
+    weights = payload.get("reward_weights", {})
+    if not isinstance(weights, dict) or weights.keys() - asdict(defaults).keys():
+        raise ValueError("Use delivery_reward, time_cost, energy_cost, blocked_cost, or failure_cost for reward weights.")
+    for value in weights.values():
+        if type(value) not in (int, float) or not MIN_REWARD_WEIGHT <= value <= MAX_REWARD_WEIGHT:
+            raise ValueError(f"Enter reward weights from {MIN_REWARD_WEIGHT:,} to {MAX_REWARD_WEIGHT:,}.")
+    return replace(defaults, **weights)
+
+
 def training_config(payload):
     episodes = payload.get("episodes")
     seed = payload.get("seed")
-    traffic = payload.get("traffic")
-    profile = payload.get("profile")
     algorithm = payload.get("algorithm")
-    exposure_cost = payload.get("exposure_cost")
-    round_trip = payload.get("round_trip", False)
     environment = payload.get("environment", "navigation")
     if not isinstance(environment, str):
         raise ValueError("Choose a supported warehouse environment.")
@@ -85,28 +120,34 @@ def training_config(payload):
         raise ValueError("Enter an episode count from 25 to 3,000.")
     if type(seed) is not int or not 0 <= seed <= 2**32 - 1:
         raise ValueError("Enter a seed from 0 to 4,294,967,295.")
-    allowed_algorithms = FLEET_ALGORITHMS if environment in (FleetRun.environment, FulfillmentRun.environment) else AGENTS
-    if traffic not in ("none", "patrol") or not isinstance(algorithm, str) or algorithm not in allowed_algorithms:
-        raise ValueError("Choose a supported algorithm and traffic scenario.")
-    if not isinstance(profile, str) or profile not in PROFILES:
-        raise ValueError("Choose a supported reward profile.")
-    if type(exposure_cost) not in (int, float) or not 0 <= exposure_cost <= 20 or not math.isfinite(exposure_cost):
-        raise ValueError("Enter an exposure cost from 0 to 20.")
-    if type(round_trip) is not bool:
-        raise ValueError("Choose a supported mission.")
+    if not isinstance(algorithm, str) or algorithm not in AGENTS:
+        raise ValueError("Choose a supported algorithm.")
+    if payload.get("traffic", "none") != "none":
+        raise ValueError("The forklift patrol has been removed. Select an environment to configure AMR traffic.")
+    if "profile" in payload or "exposure_cost" in payload:
+        raise ValueError("Use the environment's reward weights or pass explicit reward_weights.")
+    round_trip = environment == "navigation"
+    if payload.get("round_trip", round_trip) is not round_trip:
+        raise ValueError("The selected environment has a fixed mission.")
     config = {
-        "episodes": episodes, "seed": seed, "traffic": traffic, "profile": profile,
-        "algorithm": algorithm, "exposure_cost": exposure_cost, "round_trip": round_trip, "environment": environment,
+        "episodes": episodes, "seed": seed, "algorithm": algorithm,
+        "round_trip": round_trip, "environment": environment,
+        "reward_weights": resolve_reward_weights(payload, run_type_for(environment).reward_weights),
     }
     if environment in ("charging_dock", "pack_and_stage") or "warm_start" in payload:
         config["warm_start"] = payload.get("warm_start", False)
     if environment == "multiple_layouts" or "layout_training" in payload:
         config["layout_training"] = payload.get("layout_training", "original")
-    for field in training_hyperparameters().get(algorithm, ()):
+    fleet = environment in (FleetRun.environment, FulfillmentRun.environment)
+    schema_key = "fleet:ppo" if fleet and algorithm == "ppo" else algorithm
+    for field in training_hyperparameters().get(schema_key, ()):
         name = field["name"]
-        value = payload.get(name, field["default"])
+        default = field.get("fleet_default", field["default"]) if fleet else field["default"]
+        value = payload.get(name, default)
         if type(value) not in (int, float) or not field["min"] <= value <= field["max"]:
             raise ValueError(f'Enter {field["label"].lower()} from {field["min"]} to {field["max"]}.')
+        if field.get("step") == 1 and type(value) is not int:
+            raise ValueError(f'Enter a whole number for {field["label"].lower()}.')
         config[name] = value
     return config
 
@@ -120,10 +161,9 @@ class DashboardSession:
     def dispatch(self, action, payload):
         if action == "start":
             config = training_config(payload)
-            run_type = {FleetRun.environment: FleetRun, FulfillmentRun.environment: FulfillmentRun}.get(
-                config["environment"], TrainingRun,
-            )
+            run_type = run_type_for(config["environment"])
             self.run = run_type(**config)
+            config["reward_weights"] = asdict(self.run.reward_weights)
             self.run_id = uuid4().hex
             self.last_batch = None
             if config["environment"] in ("charging_dock", "pack_and_stage"):
@@ -144,6 +184,13 @@ class DashboardSession:
             result = self.run.advance(10)
             self.last_batch = (cursor, result)
             return result
+        if action == "evaluate":
+            if not isinstance(self.run, FleetRun) or len(self.run.history) != self.run.total:
+                raise ValueError("Complete fleet training before evaluating a tuning run.")
+            return {
+                "trials": self.run.evaluate(sampled=True),
+                "training_ticks": sum(episode["steps"] for episode in self.run.history),
+            }
         if action == "replay":
             if isinstance(self.run, FleetRun):
                 mode = payload.get("policy_mode", "sampled")
@@ -153,9 +200,9 @@ class DashboardSession:
                     raise ValueError("Choose a supported fleet replay scenario and policy mode.")
                 case = cases[case_index]
                 sampled = mode == "sampled"
-                reference = (fulfillment_reference(case, self.run.profile, self.run.exposure_cost)
+                reference = (fulfillment_reference(case, weights=self.run.reward_weights)
                              if isinstance(self.run, FulfillmentRun)
-                             else fleet_reference(*case, self.run.profile, self.run.exposure_cost))
+                             else fleet_reference(*case, weights=self.run.reward_weights))
                 return {
                     **self.run.replay(case, sample=0 if sampled else None),
                     "evaluation": self.run.evaluate(sampled=sampled),
@@ -164,8 +211,7 @@ class DashboardSession:
             layout = payload.get("layout", "original")
             replay = self.run.replay(layout=layout)
             result = replay["result"]
-            phase = result["phase"] or 0
-            reference = self.run.reference(phase, result.get("order"), result.get("battery_case"),
+            reference = self.run.reference(result.get("order"), result.get("battery_case"),
                                            layout=layout, release_tick=result.get("release_tick"))
             return {
                 **replay, "evaluation": self.run.evaluate(layout), "reference": reference,

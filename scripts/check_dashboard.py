@@ -12,18 +12,169 @@ from playwright.sync_api import expect, sync_playwright
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
+ALGORITHMS = ["q_learning", "sarsa", "dqn", "reinforce", "actor_critic", "ppo"]
+
+
+def open_details(page, selector):
+    details = page.locator(selector)
+    if details.get_attribute("open") is None:
+        details.locator("summary").first.click()
+
+
+def choose_setting(page, field, value):
+    page.locator("#configure").click()
+    if field in ("evaluation-floor", "fleet-case", "fleet-policy-mode"):
+        open_details(page, "#replay-settings")
+    page.locator(f"#{field}").select_option(value)
+    page.locator("#close-config").click()
+
+
+def preview_warehouse(page):
+    if page.locator("#warehouse-preview").is_visible():
+        page.locator("#warehouse-preview").click()
+    open_details(page, "#trace-details")
+
+
+def check_policy_replay(page):
+    page.locator("#replay").click()
+    expect(page.locator("#floor-heading")).to_have_text("Trained policy replay", timeout=15000)
+    open_details(page, "#replay-evaluation")
+    open_details(page, "#trace-details")
+
+
+def check_reward_weights(page):
+    page.locator("#configure").click()
+    open_details(page, "#reward-settings")
+    environment = page.locator("#environment")
+    delivery = page.locator("#reward-weight-delivery_reward")
+    time = page.locator("#reward-weight-time_cost")
+    blocked = page.locator("#reward-weight-blocked_cost")
+    failure = page.locator("#reward-weight-failure_cost")
+    selections = environment.locator("option").evaluate_all("(options) => options.map((option) => option.value)")
+    for selection in selections:
+        environment.select_option(selection)
+        shift = selection == "continuous_fulfillment"
+        expect(delivery).to_have_value("50" if shift or selection == "two_learning_robots" else "100")
+        expect(time).to_have_value("0.2")
+        expect(page.locator("#reward-weight-energy_cost")).to_have_value("0.05")
+        expect(blocked).to_have_value("0" if shift else "1")
+        expect(failure).to_have_value("50" if shift else "100")
+
+    delivery.fill("75")
+    time.fill("0")
+    environment.select_option("navigation")
+    expect(delivery).to_have_value("100")
+    environment.select_option("continuous_fulfillment")
+    expect(delivery).to_have_value("75")
+    page.locator("#episodes").fill("25")
+    page.locator("#start-config").click()
+    expect(page.locator("#status")).to_have_text("Complete", timeout=25000)
+    records = exported_episodes(page)
+    assert {record["weight_delivery_reward"] for record in records} == {"75"}
+    assert {record["weight_time_cost"] for record in records} == {"0"}
+    assert all(float(record["reward_time"]) == 0 for record in records)
+    check_policy_replay(page)
+    page.locator("#reference").click()
+    expect(page.locator("#trace-title")).to_contain_text("Centralized dispatch reference")
+    scrubber = page.get_by_role("slider", name="Trace tick")
+    for tick in range(1, int(scrubber.get_attribute("max")) + 1):
+        scrubber.fill(str(tick))
+        if page.locator("[data-term='Delivery']").inner_text() == "+75":
+            break
+    else:
+        raise AssertionError("Expected a staged order to earn the configured reward in the dispatch reference")
+
+    page.locator("#configure").click()
+    page.locator("#reset-reward-weights").click()
+    expect(delivery).to_have_value("50")
+    expect(time).to_have_value("0.2")
+    page.locator("#close-config").click()
+
+
+def check_config_presets(page, url):
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.goto(url)
+    expect(page.locator("#status")).to_have_text("Ready", timeout=25000)
+
+    def open_presets():
+        page.locator("#configure").click()
+        open_details(page, ".config-presets")
+
+    phase = page.locator("#environment")
+    name = page.get_by_label("Configuration name")
+    presets = page.locator("#saved-presets")
+    preset_status = page.locator("#preset-status")
+    seed = page.locator("#seed")
+    batch = page.locator("#monitor-batch")
+    reward_weight = page.locator("#reward-weight-energy_cost")
+    load = page.get_by_role("button", name="Load", exact=True)
+
+    open_presets()
+    expect(presets).to_be_disabled()
+    page.locator("#algorithm").select_option("dqn")
+    page.locator("#episodes").fill("30")
+    seed.fill("123")
+    open_details(page, "#advanced-settings")
+    page.locator("#hyperparameter-epsilon_min").fill("0.27")
+    open_details(page, "#reward-settings")
+    reward_weight.fill("0.35")
+    open_details(page, ".monitor-settings")
+    batch.select_option("200")
+    name.fill("Baseline")
+    name.press("Enter")
+    expect(preset_status).to_have_text("Saved “Baseline” in this browser.")
+    expect(page.locator("#status")).to_have_text("Ready")
+    seed.fill("456")
+    name.fill("Alternative")
+    page.get_by_role("button", name="Save", exact=True).click()
+    expect(presets.locator("option")).to_have_text(["Choose a configuration", "Alternative", "Baseline"])
+
+    phase.select_option("multiple_layouts")
+    expect(presets).to_be_disabled()
+    expect(page.locator("#preset-phase")).to_have_text("Saved for V4 · Multiple layouts")
+    page.locator("#layout-training").select_option("original")
+    name.fill("Baseline")
+    name.press("Enter")
+    expect(preset_status).to_have_text("Saved “Baseline” in this browser.")
+
+    page.reload()
+    expect(page.locator("#status")).to_have_text("Ready", timeout=25000)
+    open_presets()
+    expect(presets.locator("option")).to_have_text(["Choose a configuration", "Alternative", "Baseline"])
+    presets.select_option(label="Baseline")
+    load.click()
+    expect(preset_status).to_have_text("Loaded “Baseline” for the next run.")
+    expect(seed).to_have_value("123")
+    expect(page.locator("#episodes")).to_have_value("30")
+    expect(page.locator("#algorithm")).to_have_value("dqn")
+    expect(page.locator("#hyperparameter-epsilon_min")).to_have_value("0.27")
+    expect(reward_weight).to_have_value("0.35")
+    expect(batch).to_have_value("200")
+
+    phase.select_option("multiple_layouts")
+    expect(presets.locator("option")).to_have_text(["Choose a configuration", "Baseline"])
+    presets.select_option(label="Baseline")
+    load.click()
+    expect(page.locator("#layout-training")).to_have_value("original")
+    expect(seed).to_have_value("456")
+    expect(page.locator("#status")).to_have_text("Ready")
 
 
 def check_grid_playback(page):
     page.clock.install()
-    page.locator("#algorithm").select_option("dqn")
+    choose_setting(page, "algorithm", "dqn")
+    page.locator("#configure").click()
     page.locator("#episodes").fill("65")
     page.locator(".monitor-settings summary").click()
     page.locator("#monitor-batch").select_option("50")
+    page.locator("#close-config").click()
     page.evaluate("""
         () => {
             const send = window.request;
             window.request = async (path, body) => {
+                if (path === "advance" && body.cursor === 0) {
+                    await new Promise(resolve => { window.releaseFirstBatch = resolve; });
+                }
                 if (path === "advance" && body.cursor === 50) {
                     await new Promise(resolve => { window.releaseTraining = resolve; });
                 }
@@ -32,9 +183,28 @@ def check_grid_playback(page):
         }
     """)
     page.locator("#start").click()
-    page.locator("#monitor-progress").scroll_into_view_if_needed()
+    page.wait_for_function("typeof window.releaseFirstBatch === 'function'", timeout=30000)
+    expect(page.locator("#monitor-range")).to_have_text("First group at episode 50")
+    expect(page.locator("#monitor-status")).to_have_text("0 of 50 episodes trained")
+    expect(page.locator("#monitor-setup-link")).to_be_hidden()
+    expect(page.locator("#monitor-progress")).to_be_hidden()
+    page.evaluate("window.releaseFirstBatch()")
+    trace = page.locator("#trace-title")
+    expect(trace).to_contain_text("Training episode")
+    expect(page.locator("#play")).to_have_text("Pause trace")
+    expect(page.locator("#cumulative-reward")).not_to_have_text("0")
+    page.locator("#scrub").press("Home")
+    held_trace = trace.inner_text()
     page.wait_for_function("typeof window.releaseTraining === 'function'", timeout=30000)
+    expect(trace).to_have_text(held_trace)
+    expect(page.locator("#monitor-table")).to_be_visible()
+    view_toggle = page.locator("#monitor-view")
+    table_position = view_toggle.bounding_box()
+    view_toggle.click()
+    expect(view_toggle).to_have_text("Episode table")
+    assert view_toggle.bounding_box() == table_position
     progress = page.locator("#monitor-progress")
+    progress.scroll_into_view_if_needed()
     duration = page.evaluate("Math.ceil(episodeGrid.group.duration)")
     page.clock.fast_forward(duration + 250)
     page.clock.run_for(64)
@@ -62,11 +232,24 @@ def check_grid_playback(page):
     expect(page.locator("#monitor-status")).to_have_text("Trained 60 of 65 episodes · Training paused")
     page.clock.run_for(128)
     expect(progress).to_have_attribute("value", training_paused)
-    training_control.click()
-    progress.scroll_into_view_if_needed()
 
+    selected = page.get_by_role("button", name=re.compile(r"^Inspect Episode 10,"))
+    selected.press("Enter")
+    training_control.click()
     expect(page.locator("#status")).to_have_text("Complete", timeout=10000)
+    expect(trace).to_contain_text("Training episode 10 ·")
+    page.emulate_media(reduced_motion="reduce")
+    expect(page.locator("#monitor-range")).to_have_text("Viewing episodes 1–50")
+    expect(control).to_have_text("Show latest group")
+    expect(control).to_be_enabled()
+    page.locator("#warehouse-preview").press("Enter")
+    expect(selected).to_be_focused()
+    control.click()
     expect(page.locator("#monitor-range")).to_have_text("Viewing episodes 51–65")
+    expect(progress).to_have_attribute("value", "1")
+    page.emulate_media(reduced_motion="no-preference")
+    expect(control).to_have_text("Pause grid")
+    page.clock.run_for(page.evaluate("Math.ceil(episodeGrid.group.duration)") + 64)
     expect(progress).to_have_attribute("value", "1", timeout=10000)
     expect(control).to_have_text("Replay group")
 
@@ -79,14 +262,13 @@ def exported_episodes(page):
 
 
 def check_stocked_racks(page):
-    page.locator("#environment").select_option("stocked_racks")
-    for field, value in (("algorithm", "q_learning"), ("traffic", "none"), ("mission", "deliver")):
-        expect(page.locator(f"#{field}")).to_have_value(value)
-        expect(page.locator(f"#{field}")).to_be_disabled()
+    choose_setting(page, "environment", "stocked_racks")
+    expect(page.locator("#algorithm")).to_have_value("q_learning")
+    expect(page.locator("#algorithm")).to_be_enabled()
 
     page.locator("#start").click()
     expect(page.locator("#status")).to_have_text("Complete")
-    page.locator("#replay").click()
+    check_policy_replay(page)
     expect(page.locator("#policy-evaluation")).to_contain_text("2 across stocked-rack orders")
     page.locator("#reference").click()
     expect(page.locator("#trace-limit")).to_have_text("0 / 14")
@@ -108,14 +290,15 @@ def check_stocked_racks(page):
     assert {record["environment"] for record in records} == {"stocked_racks"}
     assert all(record["pickup_tick"] for record in records if record["outcome"] == "delivered")
 
-    page.locator("#environment").select_option("navigation")
-    expect(page.locator("#traffic")).to_have_value("patrol")
-    expect(page.locator("#mission")).to_have_value("return")
-    expect(page.locator("#mission")).to_be_enabled()
+    choose_setting(page, "environment", "navigation")
+    expect(page.locator("#mission")).to_have_count(0)
+    expect(page.locator("#environment-note")).to_have_text("Deliver the parcel to the dock and return home within 100 ticks.")
 
 
 def check_charging_dock(page):
-    page.locator("#environment").select_option("charging_dock")
+    choose_setting(page, "environment", "charging_dock")
+    expect(page.get_by_label("Training start", exact=True)).to_have_count(0)
+    preview_warehouse(page)
     expect(page.locator("#trace-limit")).to_have_text("0 / 16")
     expect(page.locator("#battery-status")).to_have_text("Battery 12 / 14 · Charging ticks 0")
     page.locator("#scrub").fill("2")
@@ -133,7 +316,7 @@ def check_charging_dock(page):
     page.locator("#start").click()
     expect(page.locator("#status")).to_have_text("Complete")
     expect(page.locator("#progress")).to_have_attribute("value", "13")
-    page.locator("#replay").click()
+    check_policy_replay(page)
     expect(page.locator("#policy-evaluation")).to_contain_text("4 across orders and starting charges")
     expect(page.locator("#policy-evaluation")).to_contain_text("Battery depletions")
     page.locator("#reference").click()
@@ -145,15 +328,11 @@ def check_charging_dock(page):
     assert {record["target_episodes"] for record in records} == {"13"}
     assert all(record["end_charge"] and record["charge_ticks"] for record in records)
 
-    page.locator("#training-start").select_option("scratch")
-    page.locator("#start").click()
-    expect(page.locator("#status")).to_have_text("Complete")
-    expect(page.locator("#progress")).to_have_attribute("value", "25")
-    assert {record["pretraining_episodes"] for record in exported_episodes(page)} == {"0"}
-
 
 def check_pack_and_stage(page):
-    page.locator("#environment").select_option("pack_and_stage")
+    choose_setting(page, "environment", "pack_and_stage")
+    expect(page.get_by_label("Training start", exact=True)).to_have_count(0)
+    preview_warehouse(page)
     expect(page.locator("#battery-status")).to_have_text("Battery 16 / 16 · Charging ticks 0")
     expect(page.locator("#trace-limit")).to_have_text("0 / 17")
     expect(page.locator("#map")).to_have_attribute(
@@ -172,12 +351,10 @@ def check_pack_and_stage(page):
     page.locator("#charge-preview").select_option("low")
     expect(page.locator("#trace-limit")).to_have_text("0 / 19")
 
-    page.locator("#training-start").select_option("warm")
-    expect(page.locator("#training-start-note")).to_contain_text("practice packing without battery limits")
     page.locator("#start").click()
     expect(page.locator("#status")).to_have_text("Complete")
     expect(page.locator("#progress")).to_have_attribute("value", "13")
-    page.locator("#replay").click()
+    check_policy_replay(page)
     expect(page.locator("#policy-evaluation")).to_contain_text("4 across orders and starting charges")
     page.locator("#reference").click()
     expect(page.locator("#trace-limit")).to_have_text("0 / 19")
@@ -189,9 +366,9 @@ def check_pack_and_stage(page):
 
 
 def check_multiple_layouts(page):
-    page.locator("#environment").select_option("multiple_layouts")
+    choose_setting(page, "environment", "multiple_layouts")
     expect(page.locator("#algorithm")).to_have_value("dqn")
-    expect(page.locator("#training-start-setting")).to_be_hidden()
+    preview_warehouse(page)
     page.locator("#preview-floor").select_option("parallel")
     expect(page.locator("#trace-title")).to_contain_text("Parallel aisles")
     expect(page.locator("#trace-limit")).to_have_text("0 / 17")
@@ -203,9 +380,10 @@ def check_multiple_layouts(page):
     page.locator("#scrub").fill("15")
     expect(page.locator("#event")).to_contain_text("Staged for shipment")
 
-    page.locator("#layout-training").select_option("mixed")
+    choose_setting(page, "layout-training", "mixed")
     page.locator("#start").click()
     expect(page.locator("#status")).to_have_text("Complete")
+    page.locator("#monitor-view").click()
     original_card = page.get_by_role("button", name=re.compile(r"^Inspect Episode 10, .*Original$"))
     parallel_card = page.get_by_role("button", name=re.compile(r"^Inspect Episode 25, .*Parallel aisles$"))
     for card, floor in ((original_card, "Original"), (parallel_card, "Parallel aisles")):
@@ -221,32 +399,34 @@ def check_multiple_layouts(page):
     assert {record["layout"] for record in records} == {"original", "parallel"}
     assert {record["layout_training"] for record in records} == {"mixed"}
     expect(page.locator("#evaluation-floor")).to_have_value("cross_aisle")
-    page.locator("#replay").click()
+    check_policy_replay(page)
     expect(page.locator("#policy-evaluation")).to_contain_text("Offset cross-aisle (unseen in training)")
     expect(page.locator("#policy-evaluation")).to_contain_text("4 across orders and starting charges")
     page.locator("#reference").click()
     expect(page.locator("#trace-title")).to_contain_text("Offset cross-aisle")
     expect(page.locator("#trace-limit")).to_have_text("0 / 19")
-    page.locator("#evaluation-floor").select_option("parallel")
+    choose_setting(page, "evaluation-floor", "parallel")
     expect(page.locator("#reference")).to_be_hidden()
-    page.locator("#replay").click()
+    check_policy_replay(page)
     expect(page.locator("#policy-evaluation")).to_contain_text("Parallel aisles (seen in training)")
     assert exported_episodes(page) == records
 
-    page.locator("#layout-training").select_option("original")
+    choose_setting(page, "layout-training", "original")
     page.locator("#start").click()
     expect(page.locator("#status")).to_have_text("Complete")
     records = exported_episodes(page)
     assert {record["layout"] for record in records} == {"original"}
     assert {record["layout_training"] for record in records} == {"original"}
-    page.locator("#replay").click()
+    check_policy_replay(page)
     expect(page.locator("#policy-evaluation")).to_contain_text("Parallel aisles (unseen in training)")
 
 
 def check_shared_aisles(page):
-    page.locator("#environment").select_option("shared_aisles")
+    choose_setting(page, "environment", "shared_aisles")
     expect(page.locator("#algorithm")).to_have_value("dqn")
     expect(page.locator("#layout-training-setting")).to_be_hidden()
+    preview_warehouse(page)
+    open_details(page, ".floor-legend")
     expect(page.locator("#scripted-robot-key")).to_be_visible()
     expect(page.locator("#map")).to_have_attribute(
         "aria-label", re.compile(r"Robot at column B, row 6\. Replenishment AMR at column E, row 5\."),
@@ -278,10 +458,12 @@ def check_shared_aisles(page):
 
     page.locator("#start").click()
     expect(page.locator("#status")).to_have_text("Complete")
+    open_details(page, "#latest-episode")
     expect(page.locator("#stall-metric")).to_be_visible()
     page.get_by_role("button", name=re.compile(r"^Inspect Episode 25,")).click()
+    open_details(page, "#trace-details")
     expect(page.locator("#aisle-status")).to_be_visible()
-    page.locator("#replay").click()
+    check_policy_replay(page)
     expect(page.locator("#policy-evaluation")).to_contain_text("8 across orders, starting charges, and release times")
     expect(page.locator("#policy-evaluation")).to_contain_text("Replenishment AMR parked")
     page.locator("#reference").click()
@@ -294,14 +476,19 @@ def check_shared_aisles(page):
     assert {record["environment"] for record in records} == {"shared_aisles"}
     assert any(int(record["stall_ticks"]) > 0 for record in records)
     assert all(record["primary_denials"] and record["scripted_denials"] for record in records)
-    page.locator("#environment").select_option("navigation")
+    choose_setting(page, "environment", "navigation")
+    preview_warehouse(page)
     expect(page.locator("#aisle-preview-setting")).to_be_hidden()
     expect(page.locator("#scripted-robot-key")).to_be_hidden()
 
 
 def check_two_learning_robots(page):
-    page.locator("#environment").select_option("two_learning_robots")
-    expect(page.locator("#algorithm")).to_have_value("ippo")
+    choose_setting(page, "environment", "two_learning_robots")
+    preview_warehouse(page)
+    open_details(page, ".floor-legend")
+    expect(page.locator("#algorithm")).to_have_value("q_learning")
+    assert page.locator("#algorithm option").evaluate_all("options => options.map(option => option.value)") == ALGORITHMS
+    expect(page.locator("#hyperparameter-alpha")).to_have_value("0.25")
     expect(page.locator("#second-robot-key")).to_be_visible()
     expect(page.locator("#fleet-first-status")).to_contain_text("AMR 1 · CARTON")
     expect(page.locator("#fleet-second-status")).to_contain_text("AMR 2 · REFILL")
@@ -315,37 +502,60 @@ def check_two_learning_robots(page):
     expect(page.locator("#event")).to_contain_text("Both orders staged")
     expect(page.locator('[data-term="Delivery"]')).to_have_text("+50")
 
-    for algorithm in ("ippo", "mappo"):
-        page.locator("#algorithm").select_option(algorithm)
+    for algorithm in ALGORITHMS:
+        choose_setting(page, "algorithm", algorithm)
         page.locator("#start").click()
-        expect(page.locator("#status")).to_have_text("Complete", timeout=15000)
+        expect(page.locator("#status")).to_have_text("Complete", timeout=25000)
+        open_details(page, "#latest-episode")
         expect(page.locator("#fleet-waits-metric")).to_be_visible()
         page.get_by_role("button", name=re.compile(r"^Inspect Episode 25,")).click()
+        open_details(page, "#trace-details")
         expect(page.locator("#fleet-second-status")).to_be_visible()
         records = exported_episodes(page)
         assert {record["algorithm"] for record in records} == {algorithm}
+        assert {record["weight_delivery_reward"] for record in records} == {"50"}
+        assert bool(records[0]["epsilon"]) == (algorithm in ("q_learning", "sarsa", "dqn"))
         assert {record["second_order"] for record in records} == {"CARTON", "REFILL"}
         assert all(record["first_denials"] and record["second_waits"] for record in records)
-        page.locator("#fleet-case").select_option("4")
-        page.locator("#fleet-policy-mode").select_option("greedy")
-        page.locator("#replay").click()
+        choose_setting(page, "fleet-case", "4")
+        choose_setting(page, "fleet-policy-mode", "greedy")
+        check_policy_replay(page)
         expect(page.locator("#policy-evaluation")).to_contain_text("/8 trials")
         page.locator("#reference").click()
         expect(page.locator("#trace-title")).to_contain_text("Fastest joint route")
         expect(page.locator("#trace-limit")).to_have_text("0 / 22")
         expect(page.locator("#fleet-first-status")).to_contain_text("AMR 1 · REFILL")
-        page.locator("#fleet-policy-mode").select_option("sampled")
+        choose_setting(page, "fleet-policy-mode", "sampled")
         expect(page.locator("#reference")).to_be_hidden()
-        page.locator("#replay").click()
+        check_policy_replay(page)
         expect(page.locator("#policy-evaluation")).to_contain_text("/32 trials")
         assert exported_episodes(page) == records
-    page.locator("#environment").select_option("navigation")
+    page.locator("#evaluate-tuning").click()
+    expect(page.locator("#tuning-status")).to_contain_text("Baseline saved", timeout=15000)
+    page.locator("#configure").click()
+    open_details(page, "#advanced-settings")
+    page.locator("#hyperparameter-rollout_episodes").fill("5")
+    page.locator("#close-config").click()
+    page.locator("#start").click()
+    expect(page.locator("#status")).to_have_text("Complete", timeout=25000)
+    page.locator("#evaluate-tuning").click()
+    expect(page.locator("#tuning-changes")).to_contain_text("Episodes per update 10 to 5", timeout=15000)
+    assert {record["rollout_episodes"] for record in exported_episodes(page)} == {"5"}
+    page.locator("#clear-tuning").click()
+    expect(page.locator("#evaluate-tuning")).to_have_text("Save as baseline")
+    page.locator("#configure").click()
+    open_details(page, "#advanced-settings")
+    page.locator("#reset-hyperparameters").click()
+    page.locator("#close-config").click()
+    choose_setting(page, "environment", "navigation")
+    preview_warehouse(page)
     expect(page.locator("#algorithm")).to_have_value("q_learning")
     expect(page.locator("#second-robot-key")).to_be_hidden()
 
 
 def check_continuous_fulfillment(page):
-    page.locator("#environment").select_option("continuous_fulfillment")
+    choose_setting(page, "environment", "continuous_fulfillment")
+    preview_warehouse(page)
     expect(page.locator("#trace-title")).to_contain_text("burst workload")
     expect(page.locator("#trace-limit")).to_have_text("0 / 80")
     expect(page.locator("#shift-stock")).to_contain_text("CARTON 1 (1 reserved)")
@@ -364,35 +574,75 @@ def check_continuous_fulfillment(page):
     expect(page.locator("#shift-order-list li")).to_have_count(12)
     expect(page.locator("#shift-order-list li").last).to_contain_text("Awaiting assignment")
 
-    page.locator("#algorithm").select_option("mappo")
+    expect(page.locator("#algorithm")).to_have_value("q_learning")
+    assert page.locator("#algorithm option").evaluate_all("options => options.map(option => option.value)") == ALGORITHMS
+    choose_setting(page, "algorithm", "ppo")
     page.locator("#start").click()
     expect(page.locator("#status")).to_have_text("Complete", timeout=20000)
+    open_details(page, "#latest-episode")
     expect(page.locator("#shift-throughput-metric")).to_be_visible()
     expect(page.locator("#completion-label")).to_have_text("Orders staged")
     records = exported_episodes(page)
     assert {record["workload"] for record in records} == {"paced", "burst"}
+    assert {record["weight_failure_cost"] for record in records} == {"50"}
+    assert {record["weight_blocked_cost"] for record in records} == {"0"}
     assert all(int(row["released"]) == int(row["backlog"]) + int(row["orders_completed"]) for row in records)
     expect(page.locator("#fleet-case")).to_have_value("2")
-    page.locator("#replay").click()
+    check_policy_replay(page)
     expect(page.locator("#policy-evaluation")).to_contain_text("Burst workload · 8 trials")
     expect(page.locator("#policy-evaluation")).to_contain_text("Dispatch reference staged 4/12")
     page.locator("#reference").click()
     expect(page.locator("#trace-title")).to_contain_text("Centralized dispatch reference")
-    page.locator("#fleet-case").select_option("0")
-    page.locator("#fleet-policy-mode").select_option("greedy")
-    page.locator("#replay").click()
+    choose_setting(page, "fleet-case", "0")
+    choose_setting(page, "fleet-policy-mode", "greedy")
+    check_policy_replay(page)
     expect(page.locator("#policy-evaluation")).to_contain_text("Paced workload · 2 trials")
     expect(page.locator("#policy-evaluation")).to_contain_text("Dispatch reference staged 4/6")
     assert exported_episodes(page) == records
-    page.locator("#environment").select_option("navigation")
+    choose_setting(page, "environment", "navigation")
+    preview_warehouse(page)
     expect(page.locator("#shift-panel")).to_be_hidden()
+
+
+def check_single_robot_algorithms(page):
+    algorithm = page.locator("#algorithm")
+    for phase, method in (
+        ("stocked_racks", "reinforce"),
+        ("charging_dock", "dqn"),
+        ("pack_and_stage", "sarsa"),
+        ("multiple_layouts", "q_learning"),
+        ("shared_aisles", "actor_critic"),
+    ):
+        choose_setting(page, "environment", phase)
+        expect(algorithm).to_be_enabled()
+        assert algorithm.locator("optgroup:not([disabled]) option").evaluate_all(
+            "options => options.map(option => option.value)"
+        ) == ALGORITHMS
+        choose_setting(page, "algorithm", method)
+        if phase == "multiple_layouts":
+            choose_setting(page, "layout-training", "mixed")
+        page.locator("#start").click()
+        expect(page.locator("#status")).to_have_text("Complete")
+        check_policy_replay(page)
+        expect(page.locator("#policy-evaluation")).to_be_visible()
+        records = exported_episodes(page)
+        assert {record["algorithm"] for record in records} == {method}
+        assert len(records) == (13 if phase == "pack_and_stage" else 25)
+        if phase == "charging_dock":
+            assert {record["pretraining_episodes"] for record in records} == {"0"}
+        if phase == "multiple_layouts":
+            assert {record["layout"] for record in records} == {"original", "parallel"}
+    choose_setting(page, "environment", "stocked_racks")
+    expect(algorithm).to_have_value("reinforce")
+    choose_setting(page, "environment", "navigation")
+    expect(algorithm).to_have_value("q_learning")
 
 
 def check_browser(url, channel):
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(channel=channel)
         try:
-            page = browser.new_page(viewport={"width": 1536, "height": 900}, reduced_motion="reduce")
+            page = browser.new_page(viewport={"width": 1280, "height": 720}, reduced_motion="reduce")
             page.set_default_timeout(5000)
             errors = []
 
@@ -404,13 +654,17 @@ def check_browser(url, channel):
             page.on("pageerror", lambda error: errors.append(str(error)))
             page.on("response", record_response)
             try:
-                page.goto(url)
+                page.goto(f"{url}/#episode-grid")
                 expect(page.locator("#status")).to_have_text("Ready", timeout=25000)
+                expect(page.locator("#floor-heading")).to_have_text("Warehouse map")
+                expect(page.locator("#map")).to_be_in_viewport(ratio=1)
+                expect(page.locator("#play")).to_be_in_viewport(ratio=1)
+                expect(page.locator("#trace-limit")).to_have_text("0 / 14")
                 floor = page.locator(".floor").bounding_box()
                 inspector = page.locator(".floor-inspector").bounding_box()
                 assert floor and inspector, "Expected the warehouse floor and transition inspector"
                 assert inspector["y"] >= floor["y"] + floor["height"], "Expected the inspector below the warehouse floor"
-                legend = page.locator(".floor-panel > .floor-content + .floor-legend")
+                legend = page.locator(".floor-legend")
                 map_key = legend.locator("summary")
                 expect(map_key).to_be_visible()
                 expect(legend.locator("ul")).to_be_hidden()
@@ -418,45 +672,151 @@ def check_browser(url, channel):
                 expect(legend.locator("ul")).to_be_visible()
                 map_key.press("Space")
                 expect(legend.locator("ul")).to_be_hidden()
+                expect(page.locator("#monitor-play")).to_be_hidden()
+                expect(page.locator("#monitor-status")).to_have_text("No episodes recorded yet.")
                 scrubber = page.get_by_role("slider", name="Trace tick")
+                cumulative = page.locator("#cumulative-reward")
+                expect(cumulative).to_have_text("0")
+                scrubber.fill("2")
+                expect(page.locator("#step-reward")).to_have_text("-0.25")
+                expect(cumulative).to_have_text("-0.5")
+                scrubber.press("ArrowLeft")
+                expect(cumulative).to_have_text("-0.25")
+                scrubber.press("Home")
+                expect(cumulative).to_have_text("0")
                 scrubber.press("End")
                 expect(page.locator("#event")).to_contain_text("Returned to base")
                 expect(page.locator("#map")).to_have_attribute("aria-label", re.compile(r"Parcel at the dock"))
+                open_details(page, "#trace-details")
                 expect(page.locator("#reward-terms [data-term='Delivery']")).to_have_text("+100")
+                page.locator("#configure").scroll_into_view_if_needed()
+                bounds = page.locator("#map").bounding_box()
+                page.locator("#configure").click()
+                config = page.get_by_role("dialog", name="Run configuration")
+                expect(config).to_be_visible()
+                expect(config.locator("#traffic, #exposure, #profile")).to_have_count(0)
+                expect(page.locator("#run-heading")).to_be_focused()
+                anchor = page.locator("#configure").bounding_box()
+                panel = config.bounding_box()
+                assert abs(anchor["x"] + anchor["width"] - panel["x"] - panel["width"]) < 2
+                assert page.locator("#map").bounding_box() == bounds
+                page.keyboard.press("Escape")
+                expect(page.locator("#configure")).to_be_focused()
+                expect(scrubber).to_have_value(scrubber.get_attribute("max"))
+                page.locator("#monitor-setup-link").press("Enter")
+                expect(page.locator("#run-heading")).to_be_focused()
+                page.locator("#episodes").fill("1")
+                page.locator("#close-config").click()
+                page.locator("#start").click()
+                expect(config).to_be_visible()
+                expect(page.locator("#episodes")).to_be_focused()
+                page.locator("#episodes").fill("25")
+                page.locator("#close-config").click()
                 expect(page.locator('#algorithm optgroup[label="Hybrid"] option[value="ppo"]')).to_have_count(1)
                 selected = page.get_by_role("button", name=re.compile(r"^Inspect Episode 10,"))
                 for algorithm in ("q_learning", "ppo"):
-                    page.locator("#algorithm").select_option(algorithm)
-                    page.locator("#episodes").fill("25")
+                    choose_setting(page, "algorithm", algorithm)
                     page.locator("#start").click()
                     expect(page.locator("#status")).to_have_text("Complete")
                     expect(page.locator("#progress")).to_have_attribute("value", "25")
-                    expect(page.locator("#chart-figure")).to_be_visible()
+                    expect(page.locator("#trace-title")).to_contain_text("Training episode 25 ·")
+                    expect(page.locator("#play")).to_have_text("Play trace")
                     expect(page.locator("#monitor-range")).to_have_text("Viewing episodes 1–25")
-                    expect(page.locator(".monitor-card strong")).to_have_text(["Episode 10", "Episode 20", "Episode 25"])
-                    expect(page.locator("#monitor-progress")).to_have_attribute("value", "1")
-                    selected.click()
+                    expect(page.locator(".monitor-row-button")).to_have_text(["Episode 10", "Episode 20", "Episode 25"])
+                    expect(page.locator("#monitor-cards")).to_be_hidden()
+                    warehouse, outcome, curve, table = [
+                        page.locator(selector).bounding_box() for selector in
+                        ("#map", "#outcomes-heading", "#curve-heading", "#monitor-table")
+                    ]
+                    assert outcome["y"] < curve["y"] < table["y"]
+                    assert warehouse["x"] + warehouse["width"] < table["x"]
+                    page.evaluate("window.originalMap = document.querySelector('#map')")
+                    row = page.locator("#monitor-rows tr").first
+                    expect(row.locator(".monitor-outcome")).to_have_text(re.compile(r"\S"))
+                    for metric in ("return", "steps"):
+                        expect(row.locator(f"[data-metric='{metric}']")).to_have_text(re.compile(r"\d"))
+                    reward = row.locator("[data-metric='return']").inner_text()
+                    selected.press("Enter")
                     expect(selected).to_have_attribute("aria-pressed", "true")
+                    expect(selected).to_be_focused()
                     expect(page.locator("#trace-title")).to_contain_text("Training episode 10")
-                    page.locator("#replay").click()
-                    expect(page.locator("#policy-evaluation")).to_be_visible()
+                    assert page.evaluate("window.originalMap === document.querySelector('#map')")
+                    expect(page.locator("#curve-selection")).to_have_text(f"Episode 10 · Return {reward}")
+                    expect(page.locator("#map")).to_be_in_viewport(ratio=1)
+                    expect(scrubber).to_be_in_viewport(ratio=1)
+                    expect(cumulative).to_have_text("0")
+                    open_details(page, "#curve-panel")
+                    expect(page.locator("#chart-figure")).to_be_visible()
+                    page.locator("#jump-to-outcome").press("Enter")
+                    expect(scrubber).to_have_value(scrubber.get_attribute("max"))
+                    expect(cumulative).to_have_text(reward)
+                    expect(page.locator("#jump-outcome-status")).to_have_text(re.compile(r".+ at tick \d+\."))
+                    page.locator("#warehouse-preview").press("Enter")
+                    expect(cumulative).to_have_text("0")
+                    expect(selected).to_be_focused()
+                    expect(page.locator("#curve-selection")).to_be_hidden()
+                    check_policy_replay(page)
+                    expect(page.locator("#policy-evaluation")).to_contain_text("1 across the static floor")
                     expect(selected).to_have_attribute("aria-pressed", "false")
                     page.locator("#reference").click()
-                    expect(page.locator("#trace-title")).to_contain_text("Fastest collision-free route")
+                    expect(page.locator("#trace-title")).to_contain_text("Fastest route")
+                    expect(page.locator("#trace-limit")).to_have_text("0 / 14")
+                    records = exported_episodes(page)
+                    assert not {"profile", "traffic", "phase", "exposures", "exposure_cost", "reward_exposure"} & records[0].keys()
+                    assert {record["weight_delivery_reward"] for record in records} == {"100"}
+                    assert {record["weight_time_cost"] for record in records} == {"0.2"}
                     expect(page.locator("#error")).to_be_hidden()
                 map_key.click()
                 expect(page.locator("#map-key-reference")).to_be_visible()
                 map_key.click()
-                page.locator("#algorithm").select_option("q_learning")
+                page.locator("#warehouse-preview").click()
+                page.set_viewport_size({"width": 390, "height": 740})
+                expect(page.locator("#map")).to_be_in_viewport(ratio=1)
+                expect(page.locator("#open-episodes")).to_be_in_viewport(ratio=1)
+                page.locator("#configure").click()
+                expect(config).to_be_visible()
+                mobile_config = config.bounding_box()
+                assert abs(mobile_config["y"] + mobile_config["height"] - 740) < 2
+                page.keyboard.press("Escape")
+                expect(page.locator("#configure")).to_be_focused()
+                page.locator("#open-episodes").click()
+                episode_sheet = page.get_by_role("dialog", name="Episodes")
+                expect(episode_sheet.get_by_role("columnheader", name="Return")).to_be_visible()
+                view_toggle = episode_sheet.locator("#monitor-view")
+                table_position = view_toggle.bounding_box()
+                view_toggle.click()
+                expect(view_toggle).to_have_text("Episode table")
+                assert view_toggle.bounding_box() == table_position
+                view_toggle.click()
+                expect(view_toggle).to_have_text("Route maps")
+                selected.click()
+                expect(episode_sheet).to_be_hidden()
+                expect(page.locator("#floor-heading")).to_be_focused()
+                expect(page.locator("#trace-title")).to_contain_text("Training episode 10")
+                expect(page.locator("#map")).to_be_in_viewport(ratio=1)
+                expect(scrubber).to_be_in_viewport(ratio=1)
+                expect(cumulative).to_be_in_viewport(ratio=1)
+                page.locator("#open-outcomes").click()
+                outcomes_sheet = page.get_by_role("dialog", name="Learning outcomes")
+                expect(outcomes_sheet.locator("#curve-selection")).to_be_visible()
+                page.keyboard.press("Escape")
+                expect(page.locator("#open-outcomes")).to_be_focused()
+                page.locator("#replay").click()
+                expect(page.locator("#floor-heading")).to_have_text("Trained policy replay")
+                expect(page.locator("#play")).to_be_in_viewport(ratio=1)
+                expect(page.get_by_role("dialog")).to_have_count(0)
+                assert page.evaluate("window.originalMap === document.querySelector('#map')")
+                page.set_viewport_size({"width": 1280, "height": 720})
+                choose_setting(page, "algorithm", "q_learning")
                 check_stocked_racks(page)
                 check_charging_dock(page)
                 check_pack_and_stage(page)
                 check_multiple_layouts(page)
-                map_key.click()
                 check_shared_aisles(page)
                 check_two_learning_robots(page)
-                map_key.click()
                 check_continuous_fulfillment(page)
+                check_single_robot_algorithms(page)
+                check_reward_weights(page)
                 expect(page.locator("#error")).to_be_hidden()
                 page.close()
                 grid_page = browser.new_page(viewport={"width": 1536, "height": 900}, reduced_motion="no-preference")
@@ -466,6 +826,12 @@ def check_browser(url, channel):
                 grid_page.goto(url)
                 expect(grid_page.locator("#status")).to_have_text("Ready", timeout=25000)
                 check_grid_playback(grid_page)
+                grid_page.close()
+                preset_page = browser.new_page(reduced_motion="reduce")
+                preset_page.set_default_timeout(5000)
+                preset_page.on("pageerror", lambda error: errors.append(str(error)))
+                preset_page.on("response", record_response)
+                check_config_presets(preset_page, url)
             finally:
                 if errors:
                     raise RuntimeError("\n".join(errors))
@@ -516,7 +882,7 @@ def main():
     options = parser.parse_args()
     check = check_hosted if options.hosted else check_local
     check(options.channel)
-    print("Dashboard smoke passed for V0 through V7, including PPO replay and delayed DQN grid playback.")
+    print("Dashboard smoke passed for V0 through V7, including PPO replay, DQN grid playback, and configuration presets.")
 
 
 if __name__ == "__main__":

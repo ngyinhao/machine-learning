@@ -6,7 +6,7 @@ from itertools import product
 from fleet import FLEET_CHARGERS, FleetObservation, FleetRun
 from warehouse import (
     ACTIONS, CHARGE_RATE, DOCK, ENERGY_SCALE, IDLE_ENERGY, LAYOUT, MOVE_ENERGY, PACKING_STATION,
-    PICK_BAYS, PROFILES, WAIT, legal_moves, move_target, resolve_aisle_moves,
+    PICK_BAYS, WAIT, RewardWeights, legal_moves, move_target, resolve_aisle_moves,
 )
 
 
@@ -18,6 +18,7 @@ CELLS = (*LAYOUT[:4], "#.##..#..#", *LAYOUT[5:])
 AISLES = legal_moves(CELLS)
 RELEASES = {"paced": (0, 0, 28, 40, 58, 72), "burst": tuple(tick for tick in range(0, 48, 8) for _ in range(2))}
 CASES = tuple(product(RELEASES, PICK_BAYS))
+SHIFT_REWARD_WEIGHTS = RewardWeights(delivery_reward=50.0, blocked_cost=0.0, failure_cost=50.0)
 
 
 @cache
@@ -67,6 +68,7 @@ class ShiftEvent:
     delivered: int
     depleted: int
     active: int
+    denied: int
 
 
 class FulfillmentWarehouse:
@@ -190,7 +192,14 @@ class FulfillmentWarehouse:
                 float(order is not None and order.pack_tick is not None),
                 (SHIFT_TICKS - self.tick) / SHIFT_TICKS, float(near),
             )
-            observations.append(FleetObservation(actions, features, value, self._remaining_steps(index, order, target, distance)))
+            key = (
+                robot.position, target, order.item if order else None,
+                order is not None and order.pickup_tick is not None,
+                order is not None and order.pack_tick is not None,
+                robot.charge // (5 * ENERGY_SCALE), peer.position if near else None, actions,
+            )
+            remaining = self._remaining_steps(index, order, target, distance)
+            observations.append(FleetObservation(actions, features, value, remaining, key))
         return tuple(observations)
 
     def targets(self, actions):
@@ -248,7 +257,7 @@ class FulfillmentWarehouse:
         self._release_and_dispatch()
         if self.tick == SHIFT_TICKS:
             self.outcome = "delivered" if all(order.delivery_tick is not None for order in self.orders) else "shift_ended"
-        return ShiftEvent(energy / ENERGY_SCALE, delivered, depleted, active)
+        return ShiftEvent(energy / ENERGY_SCALE, delivered, depleted, active, sum(self.denied))
 
     def _service(self, index, action, existing_packing):
         robot = self.robots[index]
@@ -298,7 +307,7 @@ class FulfillmentWarehouse:
     def summary(self):
         return {
             **self.metrics(), "steps": self.tick, "outcome": self.outcome, "workload": self.workload,
-            "first_item": self.first_item, "exposures": 0, "blocked": 0,
+            "first_item": self.first_item, "blocked": 0,
             "waits": sum(robot.waits for robot in self.robots),
         }
 
@@ -328,11 +337,13 @@ class FulfillmentWarehouse:
         }
 
 
-def shift_rewards(event, outcome, profile, exposure_cost):
-    time_cost, energy_cost, _, _ = PROFILES[profile]
+def shift_rewards(event, _outcome, weights=SHIFT_REWARD_WEIGHTS):
     return {
-        "Delivery": 50 * event.delivered, "Time": -time_cost * event.active, "Energy": -energy_cost * event.energy,
-        "Exposure": 0.0, "Blocked": 0.0, "Failure": -50 * event.depleted,
+        "Delivery": weights.delivery_reward * event.delivered,
+        "Time": -weights.time_cost * event.active,
+        "Energy": -weights.energy_cost * event.energy,
+        "Blocked": -weights.blocked_cost * event.denied,
+        "Failure": -weights.failure_cost * event.depleted,
     }
 
 
@@ -354,14 +365,14 @@ def dispatch_actions(warehouse, observations):
 
 
 @cache
-def fulfillment_reference(case, profile="balanced", exposure_cost=0):
+def fulfillment_reference(case, *, weights=SHIFT_REWARD_WEIGHTS):
     warehouse = FulfillmentWarehouse(*case)
     frames = [warehouse.frame()]
     while warehouse.outcome == "running":
         observations = warehouse.observe()
         actions = dispatch_actions(warehouse, observations)
         event = warehouse.step(actions, observations)
-        frames.append(warehouse.frame(event, shift_rewards(event, warehouse.outcome, profile, exposure_cost)))
+        frames.append(warehouse.frame(event, shift_rewards(event, warehouse.outcome, weights)))
     return frames
 
 
@@ -369,6 +380,7 @@ class FulfillmentRun(FleetRun):
     environment = "continuous_fulfillment"
     cases = CASES
     warehouse_type = FulfillmentWarehouse
+    reward_weights = SHIFT_REWARD_WEIGHTS
     rewards = staticmethod(shift_rewards)
 
     @staticmethod
@@ -376,5 +388,5 @@ class FulfillmentRun(FleetRun):
         return event.energy
 
     def compare(self, case, result):
-        reference = fulfillment_reference(case, self.profile, self.exposure_cost)[-1]["shift"]
+        reference = fulfillment_reference(case, weights=self.reward_weights)[-1]["shift"]
         return {**result, "reference_orders": reference["orders_completed"], "reference_backlog": reference["backlog"]}

@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from functools import cache
 from random import Random
 
-from agents import ActorCritic, DQN, PPO, Reinforce, TabularTD
+from agents import ActorCritic, DQN, PPO, Reinforce, TabularTD, exploration_rate
 
 
 LAYOUT = (
@@ -34,7 +34,6 @@ PICK_BAYS = {
     "CARTON": ("A", (2, 2)),
     "REFILL": ("B", (7, 8)),
 }
-PATROL = ((4, 4), (4, 5), (4, 6), (4, 7), (5, 7), (5, 6), (5, 5), (5, 4))
 ACTIONS = ("Up", "Right", "Down", "Left", "Wait")
 MOVES = ((0, -1), (1, 0), (0, 1), (-1, 0), (0, 0))
 WAIT = ACTIONS.index("Wait")
@@ -46,12 +45,8 @@ TABULAR_DEFAULTS = {
     "sarsa": {"alpha": 0.25, "gamma": GAMMA, **EXPLORATION_DEFAULTS, "initial_q": 0.0},
 }
 SUCCESS_OUTCOMES = ("delivered", "returned")
-FAILURE_OUTCOMES = ("collision", "depleted", "timeout")
-PROFILES = {
-    "sparse": (0.0, 0.0, 0.0, 0.0),
-    "efficiency": (0.2, 0.05, 0.0, 0.0),
-    "balanced": (0.2, 0.05, 2.0, 1.0),
-}
+FAILURE_OUTCOMES = ("depleted", "timeout")
+REWARD_TERMS = ("Delivery", "Time", "Energy", "Blocked", "Failure")
 ORIGINAL_LAYOUT = "original"
 TRAINING_LAYOUTS = (ORIGINAL_LAYOUT, "parallel")
 HELD_OUT_LAYOUT = "cross_aisle"
@@ -59,6 +54,18 @@ LAYOUT_PROGRESS_LIMIT = 25
 SCRIPT_RELEASE_TICKS = (7, 10)
 REPLENISHMENT_ROUTE = ((4, 4), (4, 5), (5, 5), (5, 6), (5, 6), (5, 5), (4, 5), (4, 4))
 REPLENISHMENT_STEP = 4
+
+
+@dataclass(frozen=True)
+class RewardWeights:
+    delivery_reward: float = 100.0
+    time_cost: float = 0.2
+    energy_cost: float = 0.05
+    blocked_cost: float = 1.0
+    failure_cost: float = 100.0
+
+
+NAVIGATION_REWARD_WEIGHTS = RewardWeights()
 
 
 @dataclass(frozen=True)
@@ -137,7 +144,6 @@ def distances_to(layout, target):
 class Transition:
     action: int
     blocked: bool
-    exposure: bool
     energy: float
     outcome: str
     charged: int = 0
@@ -152,14 +158,10 @@ class LayoutObservation:
 
 
 class Warehouse:
-    def __init__(self, traffic, phase=0, *, round_trip=False, order=None, battery_case=None, packing=False,
+    def __init__(self, *, round_trip=None, order=None, battery_case=None, packing=False,
                  layout=ORIGINAL_LAYOUT):
-        if traffic not in ("none", "patrol"):
-            raise ValueError("Choose a supported traffic scenario.")
         if not isinstance(layout, str) or layout not in FLOOR_PLANS:
             raise ValueError("Choose a supported floor plan.")
-        if layout != ORIGINAL_LAYOUT and traffic == "patrol":
-            raise ValueError("The forklift patrol uses the original floor plan.")
         self.layout = layout
         self.floor = FLOOR_PLANS[layout]
         if order is not None and order not in self.floor.pick_bays:
@@ -168,11 +170,12 @@ class Warehouse:
             raise ValueError("Choose a supported starting charge.")
         if packing and order is None:
             raise ValueError("Packing requires a stocked-rack order.")
+        if round_trip is not None and round_trip is not (order is None):
+            raise ValueError("Navigation requires a return home. Stocked orders finish at the dock.")
         self.position = self.floor.start
-        self.phase = phase % len(PATROL) if traffic == "patrol" else -1
         self.tick = 0
         self.outcome = "running"
-        self.round_trip = round_trip
+        self.round_trip = order is None
         self.delivery_tick = None
         self.order = order
         self.cargo = None
@@ -189,12 +192,8 @@ class Warehouse:
         self.charge_added = 0
 
     @property
-    def forklift(self):
-        return PATROL[self.phase] if self.phase >= 0 else None
-
-    @property
     def state(self):
-        navigation = self.position, self.phase, HORIZON - self.tick, self.delivery_tick is not None
+        navigation = self.position, HORIZON - self.tick, self.delivery_tick is not None
         if self.order is not None:
             navigation += (self.order, self.cargo)
         if self.packing:
@@ -204,17 +203,19 @@ class Warehouse:
         return navigation
 
     def layout_observation(self):
-        pick = self.floor.pick_bays[self.order][1]
-        pack = self.floor.packing_station
-        stage = self.floor.dock
-        waypoints = (pick, pack, stage) if self.cargo is None else (pack, stage) if self.pack_tick is None else (stage,)
+        waypoints = []
+        if self.cargo is None:
+            waypoints.append(self.floor.pick_bays[self.order][1])
+        if self.packing and self.pack_tick is None:
+            waypoints.append(self.floor.packing_station)
+        waypoints.append(self.floor.dock)
         target = waypoints[0]
         distances = distances_to(self.layout, target)
         moves = distances[self.position]
         moves += sum(distances_to(self.layout, end)[start] for start, end in zip(waypoints, waypoints[1:]))
         services = len(waypoints) - 1
         demand = moves * MOVE_ENERGY + services * IDLE_ENERGY
-        needs_charge = self.charge <= demand
+        needs_charge = self.charge is not None and self.charge <= demand
         remaining_steps = moves + services
         feasible = True
         if needs_charge:
@@ -240,7 +241,8 @@ class Warehouse:
         features = (
             *progress, *(float(action in actions) for action in range(len(ACTIONS))),
             float(needs_charge), float(feasible), float(self.cargo is not None), float(self.pack_tick is not None),
-            self.charge / self.battery_capacity, distance / 20, (HORIZON - self.tick) / HORIZON, 1.0,
+            1.0 if self.charge is None else self.charge / self.battery_capacity,
+            distance / 20, (HORIZON - self.tick) / HORIZON, 1.0,
         )
         guide = max(actions, key=progress.__getitem__) if feasible else None
         remaining_steps = min(remaining_steps, LAYOUT_PROGRESS_LIMIT) if feasible else LAYOUT_PROGRESS_LIMIT
@@ -250,12 +252,10 @@ class Warehouse:
         frame = {
             "layout": self.layout,
             "robot": self.position,
-            "forklift": self.forklift,
             "tick": self.tick,
             "delivery_tick": self.delivery_tick,
             "outcome": self.outcome,
             "action": ACTIONS[event.action] if event else None,
-            "exposure": event.exposure if event else False,
             "blocked": event.blocked if event else False,
             "rewards": rewards or {},
         }
@@ -283,11 +283,10 @@ class Warehouse:
         return self._step(action)
 
     def _step(self, action, *, denied=False):
-        previous_position, previous_forklift = self.position, self.forklift
         candidate = move_target(self.position, action)
         blocked = action not in FLOOR_ACTIONS[self.layout][self.position]
         energy = IDLE_ENERGY if blocked or denied or action == WAIT else MOVE_ENERGY
-        charging = self.charge is not None and previous_position == self.floor.start and action == WAIT
+        charging = self.charge is not None and self.position == self.floor.start and action == WAIT
         powered = self.charge is None or charging or self.charge >= energy
         if not blocked and not denied and powered:
             self.position = candidate
@@ -300,16 +299,8 @@ class Warehouse:
         elif self.charge is not None:
             energy = min(self.charge, energy)
             self.charge -= energy
-        if previous_forklift is not None:
-            self.phase = (self.phase + 1) % len(PATROL)
         self.tick += 1
-        forklift = self.forklift
-        collision = forklift is not None and (
-            self.position == forklift or (self.position == previous_forklift and previous_position == forklift)
-        )
-        if collision:
-            self.outcome = "collision"
-        elif not powered or (self.charge == 0 and self.position != self.floor.start):
+        if not powered or (self.charge == 0 and self.position != self.floor.start):
             self.outcome = "depleted"
         elif (self.position == self.floor.dock and self.delivery_tick is None
               and (self.order is None or self.cargo == self.order)
@@ -330,10 +321,7 @@ class Warehouse:
         if self.outcome == "running" and self.tick == HORIZON:
             self.outcome = "timeout"
 
-        exposure = forklift is not None and not collision and (
-            abs(self.position[0] - forklift[0]) + abs(self.position[1] - forklift[1]) == 1
-        )
-        return Transition(action, blocked, exposure, energy / ENERGY_SCALE, self.outcome, charged)
+        return Transition(action, blocked, energy / ENERGY_SCALE, self.outcome, charged)
 
 
 @dataclass(frozen=True)
@@ -361,7 +349,7 @@ class SharedWarehouse(Warehouse):
             raise ValueError("Choose a supported replenishment release tick.")
         if battery_case is None:
             raise ValueError("Shared aisles requires a starting charge.")
-        super().__init__("none", order=order, battery_case=battery_case, packing=True)
+        super().__init__(order=order, battery_case=battery_case, packing=True)
         self.release_tick = release_tick
         self.script_index = 0
         self.script_action = None
@@ -442,35 +430,31 @@ class SharedWarehouse(Warehouse):
         }
 
 
-def create_warehouse(traffic, phase, round_trip, order, battery_case, *, packing, layout, release_tick):
+def create_warehouse(round_trip, order, battery_case, *, packing, layout, release_tick):
     if release_tick is not None:
-        if (traffic, round_trip, packing, layout) != ("none", False, True, ORIGINAL_LAYOUT):
+        if (round_trip, packing, layout) != (False, True, ORIGINAL_LAYOUT):
             raise ValueError("Shared aisles uses the original packing floor and replenishment traffic.")
         return SharedWarehouse(order, battery_case, release_tick)
-    return Warehouse(traffic, phase, round_trip=round_trip, order=order, battery_case=battery_case,
-                     packing=packing, layout=layout)
+    return Warehouse(round_trip=round_trip, order=order, battery_case=battery_case, packing=packing, layout=layout)
 
 
-def score(event, profile, exposure_cost):
-    time_cost, energy_cost, default_exposure, blocked_cost = PROFILES[profile]
-    exposure_weight = exposure_cost if profile == "balanced" else default_exposure
+def score(event, weights=NAVIGATION_REWARD_WEIGHTS):
     return {
-        "Delivery": 100.0 if event.outcome in SUCCESS_OUTCOMES else 0.0,
-        "Time": -time_cost,
-        "Energy": -energy_cost * event.energy,
-        "Exposure": -exposure_weight if event.exposure else 0.0,
-        "Blocked": -blocked_cost if event.blocked else 0.0,
-        "Failure": -100.0 if event.outcome in FAILURE_OUTCOMES else 0.0,
+        "Delivery": weights.delivery_reward if event.outcome in SUCCESS_OUTCOMES else 0.0,
+        "Time": -weights.time_cost,
+        "Energy": -weights.energy_cost * event.energy,
+        "Blocked": -weights.blocked_cost if event.blocked else 0.0,
+        "Failure": -weights.failure_cost if event.outcome in FAILURE_OUTCOMES else 0.0,
     }
 
 
 @cache
-def fastest_route(traffic, phase, round_trip, order=None, battery_case=None, *, packing=False, layout=ORIGINAL_LAYOUT,
+def fastest_route(round_trip, order=None, battery_case=None, *, packing=False, layout=ORIGINAL_LAYOUT,
                   release_tick=None):
-    initial = create_warehouse(traffic, phase, round_trip, order, battery_case,
+    initial = create_warehouse(round_trip, order, battery_case,
                                packing=packing, layout=layout, release_tick=release_tick)
     queue = deque([(initial, ())])
-    visited = {initial.state[:2] + initial.state[3:]}
+    visited = {initial.state[:1] + initial.state[2:]}
     while queue:
         environment, route = queue.popleft()
         for action in FLOOR_ACTIONS[layout][environment.position]:
@@ -479,33 +463,33 @@ def fastest_route(traffic, phase, round_trip, order=None, battery_case=None, *, 
             if event.outcome in SUCCESS_OUTCOMES:
                 return (*route, action)
             state = successor.state
-            key = state[:2] + state[3:]
+            key = state[:1] + state[2:]
             if event.outcome == "running" and key not in visited:
                 visited.add(key)
                 queue.append((successor, (*route, action)))
     raise ValueError("No feasible route completes this mission.")
 
 
-def reference_trace(traffic, phase, round_trip, profile, exposure_cost, order=None, battery_case=None, *,
-                    packing=False, layout=ORIGINAL_LAYOUT, release_tick=None):
-    environment = create_warehouse(traffic, phase, round_trip, order, battery_case,
+def reference_trace(round_trip, order=None, battery_case=None, *,
+                    packing=False, layout=ORIGINAL_LAYOUT, release_tick=None, weights=NAVIGATION_REWARD_WEIGHTS):
+    environment = create_warehouse(round_trip, order, battery_case,
                                    packing=packing, layout=layout, release_tick=release_tick)
     frames = [environment.frame()]
-    for action in fastest_route(traffic, phase, round_trip, order, battery_case, packing=packing, layout=layout,
+    for action in fastest_route(round_trip, order, battery_case, packing=packing, layout=layout,
                                 release_tick=release_tick):
         event = environment.step(action)
-        frames.append(environment.frame(event, score(event, profile, exposure_cost)))
+        frames.append(environment.frame(event, score(event, weights)))
     return frames
 
 
-def demo_route(round_trip=False, order=None, battery_case=None, *, packing=False, layout=ORIGINAL_LAYOUT):
-    return reference_trace("none", 0, round_trip, "balanced", 2.0, order, battery_case, packing=packing, layout=layout)
+def demo_route(order=None, battery_case=None, *, packing=False, layout=ORIGINAL_LAYOUT):
+    return reference_trace(order is None, order, battery_case, packing=packing, layout=layout)
 
 
 def shared_aisle_previews():
     previews = {
         "carton": {
-            case: reference_trace("none", 0, False, "balanced", 0, "CARTON", case, packing=True,
+            case: reference_trace(False, "CARTON", case, packing=True,
                                   release_tick=SCRIPT_RELEASE_TICKS[-1])
             for case in BATTERY_STARTS
         },
@@ -523,13 +507,13 @@ def shared_aisle_previews():
         frames = [environment.frame()]
         for action in actions:
             event = environment.step(action)
-            frames.append(environment.frame(event, score(event, "balanced", 0)))
+            frames.append(environment.frame(event, score(event)))
         previews[name] = frames
     return previews
 
 
 def dqn_potential(state, round_trip):
-    position, _, _, returning = state
+    position, _, returning = state
     goal = START if returning else DOCK
     distance = sum(abs(source - target) for source, target in zip(position, goal))
     if round_trip and not returning:
@@ -541,7 +525,7 @@ AGENTS = {
     "q_learning": TabularTD,
     "sarsa": TabularTD,
     "dqn": lambda seed, round_trip: DQN(
-        len(LAYOUT[0]), len(LAYOUT), len(PATROL), HORIZON, len(ACTIONS), GAMMA, seed,
+        len(LAYOUT[0]), len(LAYOUT), HORIZON, len(ACTIONS), GAMMA, seed,
         VALID_ACTIONS, lambda state: dqn_potential(state, round_trip),
     ),
     "reinforce": lambda seed, _round_trip: Reinforce(len(ACTIONS), GAMMA),
@@ -551,37 +535,43 @@ AGENTS = {
 
 
 class TrainingRun:
-    def __init__(self, *, episodes, seed, traffic, profile, exposure_cost, algorithm, round_trip=False,
+    environments = ("navigation", "stocked_racks", "charging_dock", "pack_and_stage", "multiple_layouts", "shared_aisles")
+    reward_weights = NAVIGATION_REWARD_WEIGHTS
+
+    def __init__(self, *, episodes, seed, algorithm, round_trip=None,
                  environment="navigation", warm_start=False, alpha=None, gamma=None, epsilon_min=None,
-                 decay_fraction=None, initial_q=None, packing_practice=False, layout_training="original"):
-        if environment not in ("navigation", "stocked_racks", "charging_dock", "pack_and_stage", "multiple_layouts",
-                               "shared_aisles"):
+                 decay_fraction=None, initial_q=None, packing_practice=False, layout_training="original",
+                 reward_weights=None):
+        if environment not in self.environments:
             raise ValueError("Choose a supported warehouse environment.")
+        if not isinstance(algorithm, str) or algorithm not in AGENTS:
+            raise ValueError("Choose a supported single-robot algorithm.")
         self.multiple_layouts = environment == "multiple_layouts"
         self.shared_aisles = environment == "shared_aisles"
-        self.uses_layout_observation = self.multiple_layouts or self.shared_aisles
-        required_algorithm = "dqn" if self.uses_layout_observation else "q_learning"
-        if environment != "navigation" and (algorithm, traffic, round_trip) != (required_algorithm, "none", False):
-            raise ValueError(f"This environment uses {required_algorithm} and a one-way mission without a forklift.")
+        self.uses_layout_observation = environment != "navigation" and algorithm == "dqn"
+        navigation = environment == "navigation"
+        if round_trip is not None and round_trip is not navigation:
+            raise ValueError("Navigation requires a return home. Stocked orders finish at the dock.")
         if layout_training not in ("original", "mixed") or (layout_training == "mixed" and not self.multiple_layouts):
             raise ValueError("Mixed-layout training is available in Multiple layouts.")
-        self.packing = environment == "pack_and_stage" or self.uses_layout_observation
+        self.packing = environment == "pack_and_stage" or self.multiple_layouts or self.shared_aisles
         if packing_practice and environment != "pack_and_stage":
             raise ValueError("Packing practice applies to the Pack and stage environment.")
         battery_enabled = (self.packing or environment == "charging_dock") and not packing_practice
-        if type(warm_start) is not bool or (warm_start and (not battery_enabled or self.uses_layout_observation)):
-            raise ValueError("Warm start is available for charging and packing runs with a battery.")
+        if type(warm_start) is not bool or (
+            warm_start and (environment not in ("charging_dock", "pack_and_stage") or not battery_enabled
+                            or algorithm not in TABULAR_DEFAULTS)
+        ):
+            raise ValueError("Warm start is available for Q-learning and SARSA in Charging dock and Pack and stage.")
         self.pretraining_episodes = episodes // 2 if warm_start else 0
         self.pretraining_ticks = 0
         self.total = episodes - self.pretraining_episodes
         self.seed = seed
-        self.traffic = traffic
-        self.profile = profile
-        self.exposure_cost = exposure_cost
+        if reward_weights is not None:
+            self.reward_weights = reward_weights
         self.algorithm = algorithm
-        self.round_trip = round_trip
+        self.round_trip = navigation
         self.random = Random(seed)
-        self.scenarios = Random(seed ^ 0xF04C)
         self.order_choices = tuple(PICK_BAYS) if environment != "navigation" else (None,)
         self.orders = Random(seed ^ 0xA11D)
         self.battery_choices = tuple(BATTERY_STARTS) if battery_enabled else (None,)
@@ -594,24 +584,30 @@ class TrainingRun:
         self.epsilon_min = defaults["epsilon_min"] if epsilon_min is None else epsilon_min
         self.decay_fraction = defaults["decay_fraction"] if decay_fraction is None else decay_fraction
         if self.uses_layout_observation:
-            sample = self._warehouse(0, self.order_choices[0], "full", ORIGINAL_LAYOUT, self.release_choices[0])
-            self.agent = DQN(0, 0, 0, HORIZON, len(ACTIONS), GAMMA, seed,
+            sample = self._warehouse(self.order_choices[0], self.battery_choices[0], ORIGINAL_LAYOUT,
+                                     self.release_choices[0])
+            self.agent = DQN(0, 0, HORIZON, len(ACTIONS), GAMMA, seed,
                              feature_count=len(sample.layout_observation().features))
         elif algorithm in TABULAR_DEFAULTS:
+            valid_actions = {
+                (layout, position): actions
+                for layout, floor_actions in FLOOR_ACTIONS.items()
+                for position, actions in floor_actions.items()
+            } if self.multiple_layouts else VALID_ACTIONS
             self.agent = AGENTS[algorithm](
                 len(ACTIONS), defaults["gamma"] if gamma is None else gamma, algorithm == "sarsa",
                 defaults["alpha"] if alpha is None else alpha,
-                defaults["initial_q"] if initial_q is None else initial_q, VALID_ACTIONS,
+                defaults["initial_q"] if initial_q is None else initial_q, valid_actions,
             )
         else:
-            self.agent = AGENTS[algorithm](seed, round_trip)
+            self.agent = AGENTS[algorithm](seed, self.round_trip)
         self.history = []
         if self.pretraining_episodes:
             warmup = TrainingRun(
-                episodes=self.pretraining_episodes, seed=seed, traffic=traffic, profile=profile,
-                exposure_cost=exposure_cost, algorithm=algorithm,
+                episodes=self.pretraining_episodes, seed=seed, algorithm=algorithm,
                 environment="pack_and_stage" if self.packing else "stocked_racks", packing_practice=self.packing,
                 alpha=alpha, gamma=gamma, epsilon_min=epsilon_min, decay_fraction=decay_fraction, initial_q=initial_q,
+                reward_weights=self.reward_weights,
             )
             warmup.advance(warmup.total)
             self.pretraining_ticks = sum(result["steps"] for result in warmup.history)
@@ -621,23 +617,29 @@ class TrainingRun:
                 for charge in range((PACKING_BATTERY_CAPACITY if self.packing else BATTERY_CAPACITY) + 1)
             })
 
-    def _warehouse(self, phase, order, battery_case, layout, release_tick):
-        return create_warehouse(self.traffic, phase, self.round_trip, order, battery_case,
+    def _warehouse(self, order, battery_case, layout, release_tick):
+        return create_warehouse(self.round_trip, order, battery_case,
                                 packing=self.packing, layout=layout, release_tick=release_tick)
 
+    def _observation(self, environment):
+        if self.uses_layout_observation:
+            return environment.layout_observation()
+        state = environment.state
+        if self.multiple_layouts:
+            return (environment.layout, state[0]), *state[1:]
+        return state
+
     def _episode(self, environment, random_source, epsilon, learn, trace, episode):
-        totals = dict.fromkeys(("Delivery", "Time", "Energy", "Exposure", "Blocked", "Failure"), 0.0)
+        totals = dict.fromkeys(REWARD_TERMS, 0.0)
         frames = [environment.frame()] if trace else None
         self.agent.start_episode(episode, learn)
-        observation = environment.layout_observation if self.uses_layout_observation else lambda: environment.state
-        state = observation()
+        state = self._observation(environment)
         action = self.agent.select(state, epsilon, random_source, learn)
-        energy = exposures = blocked = waits = 0
+        energy = blocked = waits = 0
         while environment.outcome == "running":
             event = environment.step(action)
-            rewards = score(event, self.profile, self.exposure_cost)
+            rewards = score(event, self.reward_weights)
             energy += event.energy
-            exposures += event.exposure
             blocked += event.blocked
             waits += action == WAIT
             for name, value in rewards.items():
@@ -645,7 +647,7 @@ class TrainingRun:
             if trace:
                 frames.append(environment.frame(event, rewards))
 
-            next_state = observation() if environment.outcome == "running" else None
+            next_state = self._observation(environment) if environment.outcome == "running" else None
             next_action = None
             if next_state is not None and self.agent.select_before_update:
                 next_action = self.agent.select(next_state, epsilon, random_source, learn)
@@ -669,7 +671,6 @@ class TrainingRun:
             "steps": environment.tick,
             "delivery_tick": environment.delivery_tick,
             "energy": round(energy, 2),
-            "exposures": exposures,
             "blocked": blocked,
             "waits": waits,
             "breakdown": {name: round(value, 3) for name, value in totals.items()},
@@ -700,27 +701,22 @@ class TrainingRun:
             episode = len(self.history) + 1
             epsilon = None
             if self.agent.uses_epsilon:
-                progress = (episode - 1) / max(1, (self.total - 1) * self.decay_fraction)
-                epsilon = max(self.epsilon_min, 1 - progress)
-            phase = self.scenarios.randrange(len(PATROL))
+                epsilon = exploration_rate(episode, self.total, self.epsilon_min, self.decay_fraction)
             order = self.orders.choice(self.order_choices)
             battery_case = self.batteries.choice(self.battery_choices)
             layout = self.layouts.choice(self.training_layouts)
             release_tick = self.releases.choice(self.release_choices)
-            environment = self._warehouse(phase, order, battery_case, layout, release_tick)
+            environment = self._warehouse(order, battery_case, layout, release_tick)
             result, frames = self._episode(environment, self.random, epsilon, True, index == count - 1, episode)
-            result.update(episode=episode, epsilon=round(epsilon, 3) if epsilon is not None else None,
-                          phase=phase if self.traffic == "patrol" else None)
+            result.update(episode=episode, epsilon=round(epsilon, 3) if epsilon is not None else None)
             self.history.append(result)
             batch.append(result)
         return {"episodes": batch, "frames": frames, "complete": len(self.history) == self.total}
 
-    def replay(self, *, phase=None, order=None, battery_case=None, trace=True, layout=ORIGINAL_LAYOUT, release_tick=None):
+    def replay(self, *, order=None, battery_case=None, trace=True, layout=ORIGINAL_LAYOUT, release_tick=None):
         if layout != ORIGINAL_LAYOUT and not self.multiple_layouts:
             raise ValueError("This run uses the original floor plan.")
         random_source = Random(self.seed ^ 0x5EED)
-        default_phase = random_source.randrange(len(PATROL))
-        start_phase = 0 if self.traffic == "none" else default_phase if phase is None else phase % len(PATROL)
         if order is None:
             order = Random(self.seed ^ 0xBA5E).choice(self.order_choices)
         elif order not in self.order_choices:
@@ -733,25 +729,24 @@ class TrainingRun:
             release_tick = self.release_choices[-1]
         if release_tick not in self.release_choices:
             raise ValueError("This replenishment release is unavailable in the selected environment.")
-        environment = self._warehouse(start_phase, order, battery_case, layout, release_tick)
+        environment = self._warehouse(order, battery_case, layout, release_tick)
         result, frames = self._episode(environment, random_source, 0.0, False, trace, len(self.history))
         result["episode"] = len(self.history)
-        result["phase"] = start_phase if self.traffic == "patrol" else None
-        result["optimal_steps"] = len(fastest_route(self.traffic, start_phase, self.round_trip, order, battery_case,
+        result["optimal_steps"] = len(fastest_route(self.round_trip, order, battery_case,
                                                    packing=self.packing, layout=layout, release_tick=release_tick))
         return {"result": result, "frames": frames}
 
     def evaluate(self, layout=ORIGINAL_LAYOUT):
-        phases = range(len(PATROL)) if self.traffic == "patrol" else (0,)
-        return [self.replay(phase=phase, order=order, battery_case=battery_case, trace=False, layout=layout,
+        return [self.replay(order=order, battery_case=battery_case, trace=False, layout=layout,
                             release_tick=release_tick)["result"]
-                for phase in phases for order in self.order_choices for battery_case in self.battery_choices
+                for order in self.order_choices for battery_case in self.battery_choices
                 for release_tick in self.release_choices]
 
-    def reference(self, phase, order=None, battery_case=None, *, layout=ORIGINAL_LAYOUT, release_tick=None):
+    def reference(self, order=None, battery_case=None, *, layout=ORIGINAL_LAYOUT, release_tick=None):
         if release_tick is None:
             release_tick = self.release_choices[-1]
         if release_tick not in self.release_choices:
             raise ValueError("This replenishment release is unavailable in the selected environment.")
-        return reference_trace(self.traffic, phase, self.round_trip, self.profile, self.exposure_cost, order, battery_case,
-                               packing=self.packing, layout=layout, release_tick=release_tick)
+        return reference_trace(self.round_trip, order, battery_case,
+                               packing=self.packing, layout=layout, release_tick=release_tick,
+                               weights=self.reward_weights)

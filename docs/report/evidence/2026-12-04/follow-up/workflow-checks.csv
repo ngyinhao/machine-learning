@@ -1,0 +1,4 @@
+case,checks,passed
+V1 wrong bay,no pickup,True
+V1 empty dock,no delivery,True
+V3 unpacked at staging,no delivery,True

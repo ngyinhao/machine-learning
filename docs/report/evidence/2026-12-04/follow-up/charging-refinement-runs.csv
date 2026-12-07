@@ -1,0 +1,13 @@
+stage,condition,seed,time_cost,gamma,update,pretraining_episodes,pretraining_ticks,finished_ticks,partial_ticks,total_target_ticks,finished_episodes
+development,default,17,0.2,0.85,q_learning,750,30724,23996,4,24000,1398
+development,default,42,0.2,0.85,q_learning,750,30856,23997,3,24000,1394
+development,default,73,0.2,0.85,q_learning,750,31070,23994,6,24000,1391
+development,lower_time_cost,17,0.05,0.85,q_learning,750,30724,23993,7,24000,1414
+development,lower_time_cost,42,0.05,0.85,q_learning,750,30856,23988,12,24000,1402
+development,lower_time_cost,73,0.05,0.85,q_learning,750,31070,23988,12,24000,1410
+development,higher_gamma,17,0.2,0.95,q_learning,750,30724,23997,3,24000,1276
+development,higher_gamma,42,0.2,0.95,q_learning,750,30856,23994,6,24000,1298
+development,higher_gamma,73,0.2,0.95,q_learning,750,31070,24000,0,24000,1296
+confirmation,default,101,0.2,0.85,q_learning,750,30937,23986,14,24000,1411
+confirmation,default,137,0.2,0.85,q_learning,750,31558,23988,12,24000,1401
+confirmation,default,181,0.2,0.85,q_learning,750,30844,23986,14,24000,1399

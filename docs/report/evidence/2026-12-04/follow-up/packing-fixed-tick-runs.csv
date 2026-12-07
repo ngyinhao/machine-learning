@@ -1,0 +1,4 @@
+seed,pretraining_episodes,pretraining_ticks,finished_episodes,finished_ticks,partial_ticks,total_target_ticks
+17,750,36217,1218,23998,2,24000
+42,750,36229,1215,23992,8,24000
+73,750,37960,1215,23990,10,24000

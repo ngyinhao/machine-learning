@@ -5,19 +5,20 @@ from heapq import heappop, heappush
 from itertools import count, product
 from random import Random
 
-from agents import FleetPPO
+from agents import DQN, FLEET_ACTION_PRIOR, FleetPPO, FleetPPOSettings, exploration_rate
 from warehouse import (
-    ACTIONS, BATTERY_STARTS, CHARGE_RATE, ENERGY_SCALE, GAMMA, HORIZON, MOVE_ENERGY,
-    ORIGINAL_LAYOUT, PICK_BAYS, REPLENISHMENT_ROUTE, START, VALID_ACTIONS, WAIT, Warehouse,
-    distances_to, move_target, resolve_aisle_moves, score,
+    ACTIONS, AGENTS, BATTERY_STARTS, CHARGE_RATE, ENERGY_SCALE, EXPLORATION_DEFAULTS, GAMMA, HORIZON,
+    FAILURE_OUTCOMES, MOVE_ENERGY, ORIGINAL_LAYOUT, PICK_BAYS, REPLENISHMENT_ROUTE, REWARD_TERMS, START,
+    TABULAR_DEFAULTS, VALID_ACTIONS, WAIT, RewardWeights, Warehouse, distances_to, move_target, resolve_aisle_moves, score,
 )
 
 
-FLEET_ALGORITHMS = ("ippo", "mappo")
+FLEET_PPO_ALGORITHMS = ("ippo", "mappo")
+FLEET_Q_LEARNING_DEFAULTS = {**TABULAR_DEFAULTS["q_learning"], "alpha": 0.25, "gamma": GAMMA, "initial_q": 0.0}
 FLEET_CHARGERS = (START, REPLENISHMENT_ROUTE[0])
 FLEET_CAPACITY = 210
 FLEET_CASES = tuple(product(PICK_BAYS, BATTERY_STARTS, BATTERY_STARTS))
-ROLLOUT_EPISODES = 10
+FLEET_REWARD_WEIGHTS = RewardWeights(delivery_reward=50.0)
 
 
 def available_actions(robot):
@@ -30,6 +31,27 @@ class FleetObservation:
     action_features: tuple
     value_features: tuple
     remaining_steps: int
+    key: tuple = ()
+
+    @property
+    def action_prior(self):
+        scores = [0.0] * len(ACTIONS)
+        for action, features in zip(self.actions, self.action_features):
+            scores[action] = sum(weight * value for weight, value in zip(FLEET_ACTION_PRIOR, features))
+        return scores
+
+    @property
+    def guide(self):
+        return max(self.actions, key=self.action_prior.__getitem__)
+
+    @property
+    def features(self):
+        by_action = {action: (1.0, *features) for action, features in zip(self.actions, self.action_features)}
+        unavailable = (0.0,) * 8
+        column, row = self.key[0]
+        return (*self.value_features, column / 9, row / 9) + tuple(
+            value for action in range(len(ACTIONS)) for value in by_action.get(action, unavailable)
+        )
 
 
 class FleetWarehouse:
@@ -51,7 +73,7 @@ class FleetWarehouse:
 
     @staticmethod
     def _robot(home, order, charge):
-        robot = Warehouse("none", order=order, battery_case=charge, packing=True)
+        robot = Warehouse(order=order, battery_case=charge, packing=True)
         robot.position = home
         robot.floor = replace(robot.floor, start=home)
         robot.initial_charge += FLEET_CAPACITY - robot.battery_capacity
@@ -96,7 +118,11 @@ class FleetWarehouse:
                 float(robot.cargo is not None), float(robot.pack_tick is not None),
                 (HORIZON - self.tick) / HORIZON, float(near),
             )
-            observations.append(FleetObservation(base.actions, tuple(features), value_features, base.remaining_steps))
+            key = (
+                robot.position, robot.order, robot.cargo is not None, robot.pack_tick is not None,
+                robot.charge // (5 * ENERGY_SCALE), peer.position if near else None, base.actions, base.guide,
+            )
+            observations.append(FleetObservation(base.actions, tuple(features), value_features, base.remaining_steps, key))
         return tuple(observations)
 
     def step(self, actions):
@@ -148,7 +174,7 @@ class FleetWarehouse:
     def summary(self):
         first, second = self.robots
         return {
-            "outcome": self.outcome, "steps": self.tick, "exposures": 0, "blocked": 0, "waits": sum(self.waits),
+            "outcome": self.outcome, "steps": self.tick, "blocked": 0, "waits": sum(self.waits),
             "orders_completed": sum(robot.outcome == "delivered" for robot in self.robots),
             "order": first.order, "second_order": second.order,
             "battery_case": first.battery_case, "second_battery_case": second.battery_case,
@@ -160,14 +186,13 @@ class FleetWarehouse:
         }
 
 
-def fleet_rewards(events, outcome, profile, exposure_cost):
-    terms = dict.fromkeys(("Delivery", "Time", "Energy", "Exposure", "Blocked", "Failure"), 0.0)
+def fleet_rewards(events, outcome, weights=FLEET_REWARD_WEIGHTS):
+    terms = dict.fromkeys(REWARD_TERMS, 0.0)
     for event in events:
         if event is not None:
-            for term, value in score(event, profile, exposure_cost).items():
+            for term, value in score(event, weights).items():
                 terms[term] += value
-    terms["Delivery"] *= 0.5
-    terms["Failure"] = -100.0 if outcome in ("timeout", "depleted") else 0.0
+    terms["Failure"] = -weights.failure_cost if outcome in FAILURE_OUTCOMES else 0.0
     return terms
 
 
@@ -200,70 +225,142 @@ def fleet_route(first_order, first_charge, second_charge):
     raise ValueError("No joint route completes both orders.")
 
 
-def fleet_reference(first_order, first_charge, second_charge, profile="balanced", exposure_cost=0):
+def fleet_reference(first_order, first_charge, second_charge, *, weights=FLEET_REWARD_WEIGHTS):
     warehouse = FleetWarehouse(first_order, first_charge, second_charge)
     frames = [warehouse.frame()]
     for actions in fleet_route(first_order, first_charge, second_charge):
         events = warehouse.step(actions)
-        frames.append(warehouse.frame(events, fleet_rewards(events, warehouse.outcome, profile, exposure_cost)))
+        frames.append(warehouse.frame(events, fleet_rewards(events, warehouse.outcome, weights)))
     return frames
 
 
 class FleetRun:
-    def __init__(self, *, episodes, seed, profile, exposure_cost, algorithm, environment,
-                 traffic, round_trip=False, warm_start=False, layout_training="original"):
-        if (environment, traffic, round_trip, warm_start, layout_training) != (
-                self.environment, "none", False, False, "original") or algorithm not in FLEET_ALGORITHMS:
-            raise ValueError("Fleet training uses IPPO or MAPPO without forklift traffic.")
+    def __init__(self, *, episodes, seed, algorithm, environment,
+                 round_trip=False, warm_start=False, layout_training="original",
+                 alpha=None, gamma=None, epsilon_min=None, decay_fraction=None, initial_q=None,
+                 reward_weights=None, **ppo_settings):
+        if (environment, round_trip, warm_start, layout_training) != (self.environment, False, False, "original"):
+            raise ValueError("Fleet training uses the original floor and starts from scratch.")
+        if not isinstance(algorithm, str) or (algorithm not in AGENTS and algorithm not in FLEET_PPO_ALGORITHMS):
+            raise ValueError("Choose a supported fleet algorithm.")
         self.total = episodes
         self.seed = seed
-        self.profile = profile
-        self.exposure_cost = exposure_cost
+        if reward_weights is not None:
+            self.reward_weights = reward_weights
+        self.algorithm = algorithm
         self.random = Random(seed)
         self.scenarios = Random(seed ^ 0xF1EE7)
-        self.policy = FleetPPO(centralized=algorithm == "mappo")
+        self.policy = None
+        self.agents = ()
+        if algorithm in (*FLEET_PPO_ALGORITHMS, "ppo"):
+            if gamma is not None:
+                ppo_settings["gamma"] = gamma
+            self.policy = FleetPPO(centralized=algorithm == "mappo", settings=FleetPPOSettings(**ppo_settings))
+        else:
+            defaults = FLEET_Q_LEARNING_DEFAULTS if algorithm == "q_learning" else TABULAR_DEFAULTS.get(
+                algorithm, EXPLORATION_DEFAULTS,
+            )
+            self.epsilon_min = defaults["epsilon_min"] if epsilon_min is None else epsilon_min
+            self.decay_fraction = defaults["decay_fraction"] if decay_fraction is None else decay_fraction
+            self.agents = tuple(
+                self._create_agent(seed + index, defaults, alpha, gamma, initial_q)
+                for index in range(len(FLEET_CHARGERS))
+            )
         self.history = []
         self.rollout = []
 
     environment = "two_learning_robots"
     cases = FLEET_CASES
     warehouse_type = FleetWarehouse
+    reward_weights = FLEET_REWARD_WEIGHTS
     rewards = staticmethod(fleet_rewards)
 
     @staticmethod
     def energy_spent(events):
         return sum(event.energy for event in events if event is not None)
 
+    def _create_agent(self, seed, defaults, alpha, gamma, initial_q):
+        if self.algorithm in TABULAR_DEFAULTS:
+            return AGENTS[self.algorithm](
+                len(ACTIONS), defaults["gamma"] if gamma is None else gamma, self.algorithm == "sarsa",
+                defaults["alpha"] if alpha is None else alpha,
+                defaults["initial_q"] if initial_q is None else initial_q, None,
+            )
+        if self.algorithm == "dqn":
+            sample = self.warehouse_type(*self.cases[0]).observe()[0]
+            return DQN(0, 0, HORIZON, len(ACTIONS), GAMMA, seed, feature_count=len(sample.features))
+        return AGENTS[self.algorithm](seed, False)
+
     def _episode(self, case, *, learn, trace, random_source=None):
         warehouse = self.warehouse_type(*case)
         frames = [warehouse.frame()] if trace else None
-        totals = dict.fromkeys(("Delivery", "Time", "Energy", "Exposure", "Blocked", "Failure"), 0.0)
+        totals = dict.fromkeys(REWARD_TERMS, 0.0)
         trajectory = []
         energy = 0.0
+        episode = len(self.history) + int(learn)
+        epsilon = None
+        if learn and self.agents and self.agents[0].uses_epsilon:
+            epsilon = exploration_rate(episode, self.total, self.epsilon_min, self.decay_fraction)
+        sampled = learn or random_source is not None
+        action_random = self.random if learn else random_source or Random(self.seed ^ 0x5EED)
+        discount = self.agents[0].gamma if self.agents else self.policy.settings.gamma
+        for agent in self.agents:
+            agent.start_episode(episode, learn)
         observations = warehouse.observe()
+        actions = self._select_actions(observations, epsilon, action_random, sampled) if self.agents else None
         while warehouse.outcome == "running":
-            actions, old_probabilities = self.policy.select(observations, self.random if learn else random_source)
+            if self.policy is not None:
+                actions, old_probabilities = self.policy.select(observations, self.random if learn else random_source)
             events = warehouse.step(actions)
-            rewards = self.rewards(events, warehouse.outcome, self.profile, self.exposure_cost)
+            rewards = self.rewards(events, warehouse.outcome, self.reward_weights)
             energy += self.energy_spent(events)
             for term, value in rewards.items():
                 totals[term] += value
             if trace:
                 frames.append(warehouse.frame(events, rewards))
             next_observations = warehouse.observe() if warehouse.outcome == "running" else None
+            next_actions = None
+            if self.algorithm == "sarsa" and next_observations is not None:
+                next_actions = self._select_actions(next_observations, epsilon, action_random, sampled)
             if learn:
                 potential = sum(item.remaining_steps for item in observations)
                 future = sum(item.remaining_steps for item in next_observations) if next_observations else 0
-                training_reward = (sum(rewards.values()) + 2 * (potential - GAMMA * future)) / 100
-                trajectory.append((observations, actions, old_probabilities, training_reward))
+                training_reward = sum(rewards.values()) + 2 * (potential - discount * future)
+                if self.policy is None:
+                    self._observe_actions(observations, actions, training_reward, next_observations, next_actions)
+                else:
+                    trajectory.append((observations, actions, old_probabilities, training_reward / 100))
+            if self.agents and next_observations is not None:
+                actions = next_actions or self._select_actions(next_observations, epsilon, action_random, sampled)
             observations = next_observations
+        reward = sum(totals.values())
         if learn:
-            self.rollout.append(trajectory)
+            if self.policy is None:
+                for agent in self.agents:
+                    agent.finish_episode(reward)
+            else:
+                self.rollout.append(trajectory)
         return {
-            **warehouse.summary(), "reward": round(sum(totals.values()), 3),
+            **warehouse.summary(), "reward": round(reward, 3),
             "breakdown": {term: round(value, 3) for term, value in totals.items()},
-            "energy": round(energy, 2), "episode": len(self.history) + int(learn), "epsilon": None,
+            "energy": round(energy, 2), "episode": episode, "epsilon": round(epsilon, 3) if epsilon is not None else None,
         }, frames
+
+    def _select_actions(self, observations, epsilon, random_source, sampled):
+        return tuple(
+            agent.select(observation, epsilon or 0.0, random_source, sampled)
+            if observation.action_features else observation.actions[0]
+            for agent, observation in zip(self.agents, observations)
+        )
+
+    def _observe_actions(self, observations, actions, reward, next_observations, next_actions):
+        for index, (agent, observation, action) in enumerate(zip(self.agents, observations, actions)):
+            if observation.action_features:
+                successor = next_observations[index] if next_observations else None
+                if successor is not None and not successor.action_features:
+                    successor = None
+                next_action = next_actions[index] if next_actions and successor is not None else None
+                agent.observe(observation, action, reward, successor, next_action)
 
     def advance(self, batch_size):
         remaining = min(batch_size, self.total - len(self.history))
@@ -273,7 +370,9 @@ class FleetRun:
             result, frames = self._episode(self.scenarios.choice(self.cases), learn=True, trace=index == remaining - 1)
             self.history.append(result)
             batch.append(result)
-            if len(self.rollout) == ROLLOUT_EPISODES or len(self.history) == self.total:
+            if self.policy is not None and (
+                len(self.rollout) == self.policy.settings.rollout_episodes or len(self.history) == self.total
+            ):
                 self.policy.update(self.rollout, self.random)
                 self.rollout.clear()
         return {"episodes": batch, "frames": frames, "complete": len(self.history) == self.total}

@@ -47,8 +47,8 @@ class FulfillmentChecks(TestCase):
         for algorithm in ("ippo", "mappo"):
             with self.subTest(algorithm=algorithm):
                 run = FulfillmentRun(
-                    episodes=25, seed=42, profile="balanced", exposure_cost=0.15,
-                    algorithm=algorithm, environment="continuous_fulfillment", traffic="none",
+                    episodes=25, seed=42, algorithm=algorithm,
+                    environment="continuous_fulfillment",
                 )
                 run.advance(25)
                 before = deepcopy((vars(run.policy), run.history, run.random.getstate(), run.scenarios.getstate()))
