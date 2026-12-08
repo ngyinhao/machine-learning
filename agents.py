@@ -448,9 +448,19 @@ class FleetPPO:
                     weights[index] += self.settings.actor_learning_rate * ratio * advantage * gradient
 
 
+@dataclass(frozen=True)
+class PPOSettings:
+    actor_learning_rate: float = 0.25
+    critic_learning_rate: float = 0.2
+    gae_lambda: float = 0.95
+    clip_ratio: float = 0.2
+    epochs: int = 4
+
+
 class PPO(SoftmaxPolicy):
-    def __init__(self, actions, gamma, seed):
+    def __init__(self, actions, gamma, seed, *, settings=PPOSettings()):
         super().__init__(actions, gamma)
+        self.settings = settings
         self.critic = defaultdict(float)
         self.trajectory = []
         self.random = Random(seed)
@@ -464,17 +474,18 @@ class PPO(SoftmaxPolicy):
         for state, action, old_probability, step_reward in reversed(self.trajectory):
             value = self.critic.get(self.key(state), 0.0)
             delta = step_reward + self.gamma * next_value - value
-            advantage = delta + self.gamma * 0.95 * advantage
+            advantage = delta + self.gamma * self.settings.gae_lambda * advantage
             samples.append((state, action, old_probability, advantage, value + advantage))
             next_value = value
         self.trajectory.clear()
 
-        for _ in range(4):
+        for _ in range(self.settings.epochs):
             self.random.shuffle(samples)
             for state, action, old_probability, advantage, target in samples:
                 probabilities = self.probabilities(state)
                 ratio = probabilities[action] / old_probability
-                if (advantage > 0 and ratio <= 1.2) or (advantage < 0 and ratio >= 0.8):
-                    self._improve(state, action, probabilities, 0.25 * ratio * advantage)
+                if ((advantage > 0 and ratio <= 1 + self.settings.clip_ratio)
+                        or (advantage < 0 and ratio >= 1 - self.settings.clip_ratio)):
+                    self._improve(state, action, probabilities, self.settings.actor_learning_rate * ratio * advantage)
                 key = self.key(state)
-                self.critic[key] += 0.2 * (target - self.critic[key])
+                self.critic[key] += self.settings.critic_learning_rate * (target - self.critic[key])

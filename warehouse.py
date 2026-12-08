@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from functools import cache
 from random import Random
 
-from agents import ActorCritic, DQN, PPO, Reinforce, TabularTD, collect_episode, exploration_rate
+from agents import ActorCritic, DQN, PPO, PPOSettings, Reinforce, TabularTD, collect_episode, exploration_rate
 
 
 LAYOUT = (
@@ -541,7 +541,7 @@ class TrainingRun:
     def __init__(self, *, episodes, seed, algorithm, round_trip=None,
                  environment="navigation", warm_start=False, alpha=None, gamma=None, epsilon_min=None,
                  decay_fraction=None, initial_q=None, packing_practice=False, layout_training="original",
-                 battery_protocol="full", reward_weights=None):
+                 battery_protocol="full", reward_weights=None, ppo_settings=PPOSettings()):
         if environment not in self.environments:
             raise ValueError("Choose a supported warehouse environment.")
         if not isinstance(algorithm, str) or algorithm not in AGENTS:
@@ -603,6 +603,8 @@ class TrainingRun:
                 defaults["alpha"] if alpha is None else alpha,
                 defaults["initial_q"] if initial_q is None else initial_q, valid_actions,
             )
+        elif algorithm == "ppo":
+            self.agent = PPO(len(ACTIONS), GAMMA, seed, settings=ppo_settings)
         else:
             self.agent = AGENTS[algorithm](seed, self.round_trip)
         self.history = []
