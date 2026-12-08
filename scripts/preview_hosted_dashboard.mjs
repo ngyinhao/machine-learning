@@ -35,6 +35,9 @@ const env = {
     get(key) {
       return objects.has(key) ? { json: () => JSON.parse(objects.get(key)) } : null;
     },
+    delete(key) {
+      objects.delete(key);
+    },
   },
 };
 

@@ -160,6 +160,13 @@
             </fieldset>
             <p id="monitor-settings-note" class="hint">Sampling settings apply to the next run.</p>
           </details>
+          <details class="advanced-settings">
+            <summary>Reproduce a study run</summary>
+            <label for="study-config">Run settings JSON from the study CSV or results file</label>
+            <textarea id="study-config" rows="4" spellcheck="false"></textarea>
+            <button id="load-study-config" type="button" disabled>Load study settings</button>
+            <p id="study-config-status" class="hint" role="status"></p>
+          </details>
           <details id="replay-settings" hidden>
             <summary>Policy replay</summary>
             <label id="evaluation-floor-setting" hidden>Evaluation floor<select id="evaluation-floor"></select></label>
@@ -228,6 +235,8 @@
               <div><dt><i data-icon="bolt"></i>Energy</dt><dd data-term="Energy">—</dd></div>
               <div><dt><i data-icon="blocked"></i>Blocked</dt><dd data-term="Blocked">—</dd></div>
               <div><dt><i data-icon="failure"></i>Failure</dt><dd data-term="Failure">—</dd></div>
+              <div><dt>Correct pickup</dt><dd data-term="Pickup">—</dd></div>
+              <div><dt>Packing completion</dt><dd data-term="Packing">—</dd></div>
             </dl>
             <p id="order-status" class="hint" hidden></p>
             <p id="battery-status" class="hint" hidden></p>
@@ -249,6 +258,18 @@
         <details id="replay-evaluation" class="trace-details" hidden>
           <summary>Policy evaluation</summary>
           <p id="policy-evaluation" class="hint" role="status" hidden></p>
+        </details>
+        <details id="study-evaluation" class="trace-details" hidden>
+          <summary>Study evaluation</summary>
+          <label for="study-panel">Test cases</label>
+          <select id="study-panel">
+            <option value="replication">Replication confirmation</option>
+            <option value="initial">Initial confirmation</option>
+            <option value="development">Development</option>
+          </select>
+          <button id="evaluate-study" type="button">Evaluate frozen policy</button>
+          <button id="export-study" type="button" hidden>Download study results</button>
+          <p id="study-status" class="hint" role="status"></p>
         </details>
         <section id="tuning-comparison" aria-labelledby="tuning-heading" hidden>
           <h3 id="tuning-heading">Tuning comparison</h3>

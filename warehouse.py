@@ -45,7 +45,7 @@ TABULAR_DEFAULTS = {
 }
 SUCCESS_OUTCOMES = ("delivered", "returned")
 FAILURE_OUTCOMES = ("depleted", "timeout")
-REWARD_TERMS = ("Delivery", "Time", "Energy", "Blocked", "Failure")
+REWARD_TERMS = ("Delivery", "Time", "Energy", "Blocked", "Failure", "Pickup", "Packing")
 ORIGINAL_LAYOUT = "original"
 TRAINING_LAYOUTS = (ORIGINAL_LAYOUT, "parallel")
 HELD_OUT_LAYOUT = "cross_aisle"
@@ -62,6 +62,8 @@ class RewardWeights:
     energy_cost: float = 0.05
     blocked_cost: float = 1.0
     failure_cost: float = 100.0
+    pickup_reward: float = 0.0
+    packing_reward: float = 0.0
 
 
 NAVIGATION_REWARD_WEIGHTS = RewardWeights()
@@ -146,6 +148,8 @@ class Transition:
     energy: float
     outcome: str
     charged: int = 0
+    picked_up: bool = False
+    packed: bool = False
 
 
 @dataclass(frozen=True)
@@ -343,7 +347,8 @@ class Warehouse:
         if self.outcome == "running" and self.tick == HORIZON:
             self.outcome = "timeout"
 
-        return Transition(action, blocked, energy / ENERGY_SCALE, self.outcome, charged)
+        return Transition(action, blocked, energy / ENERGY_SCALE, self.outcome, charged,
+                          self.pickup_tick == self.tick, self.pack_tick == self.tick)
 
 
 @dataclass(frozen=True)
@@ -479,6 +484,8 @@ def score(event, weights=NAVIGATION_REWARD_WEIGHTS):
         "Energy": -weights.energy_cost * event.energy,
         "Blocked": -weights.blocked_cost if event.blocked else 0.0,
         "Failure": -weights.failure_cost if event.outcome in FAILURE_OUTCOMES else 0.0,
+        "Pickup": weights.pickup_reward if event.picked_up else 0.0,
+        "Packing": weights.packing_reward if event.packed else 0.0,
     }
 
 

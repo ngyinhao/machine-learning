@@ -102,6 +102,7 @@ let runId;
 let runConfig;
 let tunedEvaluation;
 let replayComparison;
+let studyEvaluation;
 let total = byId("episodes").valueAsNumber;
 let status = "Loading";
 let pending = false;
@@ -357,6 +358,12 @@ function showRewardWeights() {
     ["blocked_cost", "Blocked move cost", blocked],
     ["failure_cost", "Failure cost", failure],
   ];
+  if (environment !== "navigation") {
+    terms.push(["pickup_reward", "Correct pickup reward", "Once when an AMR picks up the assigned item."]);
+  }
+  if (!["navigation", "stocked_racks", "charging_dock"].includes(environment)) {
+    terms.push(["packing_reward", "Packing completion reward", "Once when the order finishes packing."]);
+  }
   const edits = rewardWeightEdits.get(environment) ?? {};
   rewardWeightEdits.set(environment, edits);
   const fields = terms.map(([name, label, description]) => ({
@@ -416,6 +423,10 @@ function refreshControls() {
   rewardWeightSettings.disabled = settings.disabled;
   hyperparameterSettings.disabled = settings.disabled;
   byId("config-presets").disabled = settings.disabled;
+  byId("load-study-config").disabled = settings.disabled;
+  byId("study-evaluation").hidden = status !== "Complete";
+  byId("evaluate-study").disabled = pending || status !== "Complete";
+  byId("export-study").disabled = pending || !studyEvaluation;
   refreshTuningControls();
   const configurationNote = byId("configuration-note");
   configurationNote.hidden = !runId;
@@ -1268,9 +1279,7 @@ window.addEventListener("storage", (event) => {
 });
 refreshPresets();
 
-setup.addEventListener("submit", async (event) => {
-  event.preventDefault();
-  if (pending || status === "Training") return;
+function collectTrainingSettings() {
   const config = {
     episodes: byId("episodes").valueAsNumber,
     seed: byId("seed").valueAsNumber,
@@ -1281,6 +1290,103 @@ setup.addEventListener("submit", async (event) => {
   };
   if (hasLayouts(config.environment)) config.layout_training = byId("layout-training").value;
   if (usesBatteryProtocol(config.environment)) config.battery_protocol = byId("battery-protocol").value;
+  return config;
+}
+
+byId("load-study-config").addEventListener("click", async () => {
+  const feedback = byId("study-config-status");
+  try {
+    const input = JSON.parse(byId("study-config").value);
+    const config = input?.config ?? input;
+    if (!config || typeof config !== "object" || Array.isArray(config)) {
+      throw new Error("Use a training configuration object.");
+    }
+    const environment = byId("environment");
+    const algorithm = byId("algorithm");
+    const panel = byId("study-panel");
+    const studyPanel = input.evaluation?.panel;
+    if (!Array.from(environment.options).some((option) => option.value === config.environment)
+      || !Array.from(algorithm.options).some((option) => option.value === config.algorithm)
+      || (Object.hasOwn(config, "training_protocol") && config.training_protocol !== "scratch")
+      || (Object.hasOwn(config, "round_trip") && config.round_trip !== false)
+      || !Number.isInteger(config.seed) || !Number.isInteger(config.episodes)) {
+      throw new Error("Use a supported scratch training configuration with a seed and episode count.");
+    }
+    const hyperparameters = hyperparameterFieldsFor(config.environment, config.algorithm);
+    const supported = new Set([
+      "environment", "algorithm", "seed", "episodes", "reward_weights", "round_trip", "training_protocol",
+      ...hyperparameters.map(({ name }) => name),
+    ]);
+    if (hasLayouts(config.environment)) supported.add("layout_training");
+    if (usesBatteryProtocol(config.environment)) supported.add("battery_protocol");
+    if (hasBattery(config.environment) || hasFleet(config.environment)) supported.add("battery_capacity");
+    const unknown = Object.keys(config).filter((name) => !supported.has(name));
+    if (unknown.length) throw new Error(`Unsupported training settings: ${unknown.join(", ")}.`);
+    for (const [name, selector] of [["layout_training", "layout-training"], ["battery_protocol", "battery-protocol"]]) {
+      if (Object.hasOwn(config, name) && !Array.from(byId(selector).options).some((option) => option.value === config[name])) {
+        throw new Error(`Invalid value for ${name}.`);
+      }
+    }
+    if (Object.hasOwn(config, "battery_capacity") && config.battery_capacity !== world.battery_capacity) {
+      throw new Error("The configured battery capacity differs from this simulator.");
+    }
+    const rewardWeights = config.reward_weights;
+    if (!rewardWeights || typeof rewardWeights !== "object" || Array.isArray(rewardWeights)) {
+      throw new Error("Include the study reward weights.");
+    }
+    const rewardDefaults = world.reward_settings.defaults[config.environment];
+    const unsupportedWeights = Object.keys(rewardWeights).filter((name) => !Object.hasOwn(rewardDefaults, name)
+      || (name === "pickup_reward" && config.environment === "navigation" && rewardWeights[name] !== 0)
+      || (name === "packing_reward" && ["navigation", "stocked_racks", "charging_dock"].includes(config.environment)
+        && rewardWeights[name] !== 0));
+    if (unsupportedWeights.length) throw new Error(`Unsupported reward weights: ${unsupportedWeights.join(", ")}.`);
+    if (studyPanel !== undefined && !Array.from(panel.options).some((option) => option.value === studyPanel)) {
+      throw new Error("The study evaluation panel is unavailable.");
+    }
+    if (input.provenance?.simulator_sha256 !== undefined) {
+      const response = await fetch("/provenance.json");
+      if (!response.ok) throw new Error("Could not verify the simulator version.");
+      const current = await response.json();
+      if (input.provenance.simulator_sha256 !== current.simulator_sha256) {
+        throw new Error("These settings were recorded with a different simulator version.");
+      }
+      if (settings.disabled) throw new Error("Finish the current training action and try again.");
+    }
+    environment.value = config.environment;
+    environment.dispatchEvent(new Event("change"));
+    algorithm.value = config.algorithm;
+    algorithm.dispatchEvent(new Event("change"));
+    byId("episodes").value = config.episodes;
+    byId("seed").value = config.seed;
+    if (hasLayouts(config.environment)) byId("layout-training").value = config.layout_training ?? "original";
+    if (usesBatteryProtocol(config.environment)) {
+      const battery = byId("battery-protocol");
+      battery.value = config.battery_protocol ?? "full";
+      battery.dispatchEvent(new Event("change"));
+    }
+    const loadNumbers = (container, values) => {
+      for (const field of container.querySelectorAll("input")) {
+        if (!Object.hasOwn(values, field.name)) throw new Error(`The configuration is missing ${field.name}.`);
+        field.value = values[field.name];
+        if (!field.validity.valid) throw new Error(`Invalid value for ${field.name}.`);
+        field.dispatchEvent(new Event("input"));
+      }
+    };
+    loadNumbers(rewardWeightFields, { pickup_reward: 0, packing_reward: 0, ...rewardWeights });
+    loadNumbers(hyperparameterFields, config);
+    if (!byId("episodes").validity.valid || !byId("seed").validity.valid) throw new Error("Check the episode count and seed.");
+    if (studyPanel !== undefined) panel.value = studyPanel;
+    feedback.textContent = `Loaded the settings for seed ${config.seed}. Start training to reproduce this policy.`;
+    refreshRunSummary();
+  } catch (error) {
+    feedback.textContent = `Could not load study settings. ${error.message}`;
+  }
+});
+
+setup.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (pending || status === "Training") return;
+  const config = collectTrainingSettings();
   const previousStatus = status;
   configDialog.close();
   pending = true;
@@ -1291,6 +1397,7 @@ setup.addEventListener("submit", async (event) => {
     const result = await request("start", config);
     runId = result.run_id;
     runConfig = result.config;
+    clearStudyEvaluation();
     tunedEvaluation = undefined;
     renderTuningResults();
     if (hasFleet(config.environment)) configureFleetCases(config.environment);
@@ -1394,6 +1501,42 @@ function clearEvaluation() {
   byId("reference").hidden = true;
   replayComparison = null;
 }
+
+function clearStudyEvaluation() {
+  studyEvaluation = undefined;
+  byId("study-status").textContent = "";
+  byId("export-study").hidden = true;
+}
+
+byId("study-panel").addEventListener("change", clearStudyEvaluation);
+byId("evaluate-study").addEventListener("click", async () => {
+  const panel = byId("study-panel");
+  pending = panel.disabled = true;
+  clearStudyEvaluation();
+  refreshControls();
+  const feedback = byId("study-status");
+  feedback.textContent = "Evaluating the frozen policy…";
+  try {
+    const [evaluation, provenance] = await Promise.all([
+      request("study-evaluate", { run_id: runId, panel: panel.value }),
+      fetch("/provenance.json").then((response) => response.json()),
+    ]);
+    studyEvaluation = { config: runConfig, provenance, evaluation };
+    byId("export-study").hidden = false;
+    feedback.textContent = `Seed ${evaluation.training_seed} passed ${evaluation.passes} of ${evaluation.trials.length} cases.`;
+  } catch (error) {
+    feedback.textContent = error.message;
+  } finally {
+    pending = panel.disabled = false;
+    refreshControls();
+  }
+});
+
+byId("export-study").addEventListener("click", () => {
+  if (!studyEvaluation) return;
+  const { phase, panel, training_seed: seed } = studyEvaluation.evaluation;
+  downloadFile(JSON.stringify(studyEvaluation, null, 2), "application/json", `warehouse-${phase}-${panel}-seed-${seed}.json`);
+});
 
 byId("evaluate-tuning").addEventListener("click", async () => {
   const key = tuningKey(runConfig);
@@ -1595,22 +1738,27 @@ byId("export").addEventListener("click", () => {
         "second_pickup_tick", "second_pack_tick", "second_delivery_tick");
     }
   }
-  const terms = ["Delivery", "Time", "Energy", "Blocked", "Failure"];
+  const terms = ["Delivery", "Time", "Energy", "Blocked", "Failure", "Pickup", "Packing"];
   const { reward_weights: rewardWeights, ...settings } = runConfig;
   const configKeys = [...Object.keys(settings), ...Object.keys(rewardWeights).map((weight) => `weight_${weight}`)];
   const headings = [...fields, ...terms.map((term) => `reward_${term.toLowerCase()}`), ...configKeys];
   const rows = history.map((result) => [
-    ...fields.map((field) => result[field]), ...terms.map((term) => result.breakdown[term]),
+    ...fields.map((field) => result[field]), ...terms.map((term) => result.breakdown[term] ?? 0),
     ...Object.values(settings), ...Object.values(rewardWeights),
   ].join(","));
-  const file = new Blob([[headings.join(","), ...rows].join("\r\n")], { type: "text/csv;charset=utf-8" });
+  downloadFile([headings.join(","), ...rows].join("\r\n"), "text/csv;charset=utf-8",
+    `warehouse-${runConfig.algorithm}-seed-${runConfig.seed}.csv`);
+});
+
+function downloadFile(content, type, name) {
+  const file = new Blob([content], { type });
   const url = URL.createObjectURL(file);
   const link = document.createElement("a");
   link.href = url;
-  link.download = `warehouse-${runConfig.algorithm}-seed-${runConfig.seed}.csv`;
+  link.download = name;
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
-});
+}
 
 byId("save-run").addEventListener("click", saveCompletedRun);
 byId("run-name").addEventListener("keydown", (event) => {

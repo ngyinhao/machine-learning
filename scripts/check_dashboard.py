@@ -1,5 +1,6 @@
 import argparse
 import csv
+import json
 import re
 import subprocess
 import sys
@@ -91,6 +92,8 @@ def check_reward_weights(page):
 
     delivery.fill("75")
     time.fill("0")
+    page.locator("#reward-weight-pickup_reward").fill("5")
+    page.locator("#reward-weight-packing_reward").fill("20")
     environment.select_option("navigation")
     expect(delivery).to_have_value("100")
     environment.select_option("continuous_fulfillment")
@@ -101,6 +104,8 @@ def check_reward_weights(page):
     records = exported_episodes(page)
     assert {record["weight_delivery_reward"] for record in records} == {"75"}
     assert {record["weight_time_cost"] for record in records} == {"0"}
+    assert {record["weight_pickup_reward"] for record in records} == {"5"}
+    assert {record["weight_packing_reward"] for record in records} == {"20"}
     assert all(float(record["reward_time"]) == 0 for record in records)
     check_policy_replay(page)
     page.locator("#reference").click()
@@ -118,6 +123,53 @@ def check_reward_weights(page):
     expect(delivery).to_have_value("50")
     expect(time).to_have_value("0.2")
     page.locator("#close-config").click()
+
+    open_details(page, "#study-evaluation")
+    page.locator("#evaluate-study").click()
+    expect(page.locator("#study-status")).to_have_text(re.compile(r"^Seed \d+ passed \d+ of 4 cases\.$"))
+    with page.expect_download() as download:
+        page.locator("#export-study").click()
+    result = json.loads(Path(download.value.path()).read_text(encoding="utf-8"))
+    expected = subprocess.run([sys.executable, "-B", "-c", """
+import json, sys
+from dashboard_api import DashboardSession
+session = DashboardSession()
+config = json.load(sys.stdin)
+run_id = session.dispatch('start', config)['run_id']
+session.run.advance(session.run.total)
+print(json.dumps(session.dispatch('study-evaluate', {'run_id': run_id, 'panel': 'replication'})))
+"""], input=json.dumps(result["config"]), text=True, capture_output=True, check=True)
+    assert result["evaluation"] == json.loads(expected.stdout)
+
+    page.locator("#configure").click()
+    page.get_by_text("Reproduce a study run", exact=True).click()
+    study_config = page.locator("#study-config")
+    study_status = page.locator("#study-config-status")
+    study_config.fill(json.dumps({**result, "config": {**result["config"], "unknown_setting": 1}}))
+    page.locator("#load-study-config").click()
+    expect(study_status).to_contain_text("Unsupported training settings: unknown_setting")
+    study_config.fill(json.dumps({**result, "config": {
+        **result["config"], "reward_weights": {**result["config"]["reward_weights"], "unknown_reward": 1},
+    }}))
+    page.locator("#load-study-config").click()
+    expect(study_status).to_contain_text("Unsupported reward weights: unknown_reward")
+    study_config.fill(json.dumps({**result, "provenance": {"simulator_sha256": "different"}}))
+    page.locator("#load-study-config").click()
+    expect(study_status).to_contain_text("recorded with a different simulator version")
+    study_config.fill(json.dumps(result))
+    page.locator("#load-study-config").click()
+    expect(study_status).to_contain_text("Loaded the settings for seed")
+    expect(page.locator("#reward-weight-pickup_reward")).to_have_value("5")
+    expect(page.locator("#reward-weight-packing_reward")).to_have_value("20")
+    page.locator("#start-config").click()
+    expect(page.locator("#status")).to_have_text("Complete", timeout=25000)
+    assert exported_episodes(page) == records
+    open_details(page, "#study-evaluation")
+    page.locator("#evaluate-study").click()
+    expect(page.locator("#study-status")).to_have_text(re.compile(r"^Seed \d+ passed \d+ of 4 cases\.$"))
+    with page.expect_download() as reproduced:
+        page.locator("#export-study").click()
+    assert json.loads(Path(reproduced.value.path()).read_text(encoding="utf-8")) == result
 
 
 def check_config_presets(page, url):
@@ -252,8 +304,10 @@ def check_saved_run_library(browser, url, records, hosted):
             expect(page.locator("#readout")).to_have_text(re.compile(r"^(?!00)[0-9]+ /"), timeout=15000)
             expect(page.locator("#units button")).to_have_count(2 if phase == "Continuous fulfillment" else 1)
             page.goto(f"{url}/runs.html")
+        saved_name, _, saved_href = records[0]
+        saved_id = saved_href.split("=")[1]
+        saved_url = f"{url}/api/runs/{saved_id}"
         if hosted:
-            saved_id = records[0][2].split("=")[1]
             response = context.request.get(f"{url}/api/runs", headers={"X-Preview-Identity": "anonymous"})
             assert response.status == 401
             response = context.request.get(f"{url}/api/runs/{saved_id}", headers={"X-Preview-Identity": "other-owner"})
@@ -261,6 +315,18 @@ def check_saved_run_library(browser, url, records, hosted):
             assert context.request.get(
                 f"{url}/api/runs", headers={"X-Preview-Identity": "other-owner"},
             ).json() == {"runs": []}
+            assert context.request.delete(saved_url, headers={"X-Preview-Identity": "anonymous"}).status == 401
+            assert context.request.delete(saved_url, headers={"X-Preview-Identity": "other-owner"}).status == 404
+        page.get_by_role("row").filter(has_text=saved_name).get_by_role("button", name="Review").click()
+        expect(page.locator("#detail-name")).to_have_text(saved_name)
+        page.once("dialog", lambda dialog: dialog.dismiss())
+        page.locator("#delete-run").click()
+        assert context.request.get(saved_url).status == 200
+        page.once("dialog", lambda dialog: dialog.accept())
+        page.locator("#delete-run").click()
+        expect(page.get_by_role("row").filter(has_text=saved_name)).to_have_count(0)
+        assert context.request.get(saved_url).status == 404
+        assert len(context.request.get(f"{url}/api/runs").json()["runs"]) == len(records) - 1
     finally:
         context.close()
 

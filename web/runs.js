@@ -21,8 +21,8 @@ const learnerName = (algorithm) => ({
 })[algorithm] ?? algorithm;
 const number = (value, digits = 1) => Number(value).toLocaleString("en-US", { maximumFractionDigits: digits });
 
-async function request(path) {
-  const response = await fetch(path);
+async function request(path, method = "GET") {
+  const response = await fetch(path, { method });
   const data = await response.json();
   if (!response.ok) throw new Error(data.error || "The saved-run request failed.");
   return data;
@@ -44,6 +44,7 @@ function outcomeLabel(outcome) {
 
 function renderRows(runs) {
   const rows = byId("run-rows");
+  rows.closest(".run-table-wrap").nextElementSibling?.remove();
   if (!runs.length) {
     rows.replaceChildren();
     const empty = document.createElement("p");
@@ -52,7 +53,6 @@ function renderRows(runs) {
     rows.closest(".run-table-wrap").after(empty);
     return;
   }
-  rows.closest(".run-table-wrap").nextElementSibling?.remove();
   rows.replaceChildren(...runs.map((run) => {
     const row = document.createElement("tr");
     const values = [
@@ -192,13 +192,17 @@ function renderDetail(record) {
 }
 
 let requestedRun;
+let currentRun;
 async function openRun(id) {
   requestedRun = id;
+  byId("delete-run").disabled = true;
   byId("library-status").textContent = "Loading saved run…";
   try {
     const run = await request(`/api/runs/${encodeURIComponent(id)}`);
     if (requestedRun !== id) return;
     renderDetail(run);
+    currentRun = run;
+    byId("delete-run").disabled = false;
     history.replaceState(null, "", `?run=${encodeURIComponent(id)}`);
     byId("library-status").textContent = `Showing “${run.name}”.`;
     byId("run-detail").scrollIntoView({ block: "start", behavior: "smooth" });
@@ -207,6 +211,25 @@ async function openRun(id) {
     byId("library-status").textContent = `Could not load the saved run. ${error.message}`;
   }
 }
+
+byId("delete-run").addEventListener("click", async () => {
+  const run = currentRun;
+  if (!run || !window.confirm(`Permanently delete “${run.name}” and its saved policy and replay?`)) return;
+  byId("delete-run").disabled = true;
+  try {
+    await request(`/api/runs/${encodeURIComponent(run.id)}`, "DELETE");
+    if (requestedRun === run.id) {
+      currentRun = requestedRun = undefined;
+      byId("run-detail").hidden = true;
+      history.replaceState(null, "", window.location.pathname);
+    }
+    byId("library-status").textContent = `Deleted “${run.name}”.`;
+    renderRows((await request("/api/runs")).runs);
+  } catch (error) {
+    byId("library-status").textContent = error.message;
+    if (requestedRun === run.id) byId("delete-run").disabled = false;
+  }
+});
 
 async function start() {
   try {

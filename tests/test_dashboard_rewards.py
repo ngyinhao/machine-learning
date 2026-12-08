@@ -3,7 +3,7 @@ from unittest.mock import patch
 
 from dashboard_api import DashboardSession, run_type_for, training_config
 from fleet import FLEET_LOW_CHARGE_CASES, FLEET_STANDARD_CASES, FleetRun
-from fulfillment import FulfillmentRun, ShiftEvent, shift_rewards
+from fulfillment import CASES, FulfillmentRun, ShiftEvent, fulfillment_reference, shift_rewards
 from warehouse import BATTERY_CAPACITY, RewardWeights, TrainingRun
 
 
@@ -25,7 +25,23 @@ class DashboardRewardsTest(TestCase):
                 self.assertEqual(config["reward_weights"], {
                     "delivery_reward": delivery, "time_cost": 0.2, "energy_cost": 0.05,
                     "blocked_cost": blocked, "failure_cost": failure,
+                    "pickup_reward": 0, "packing_reward": 0,
                 })
+
+    def test_service_rewards_are_paid_once_per_completed_event(self):
+        weights = RewardWeights(pickup_reward=5, packing_reward=20)
+        warehouse = TrainingRun(environment="pack_and_stage", episodes=25, seed=42,
+                                algorithm="q_learning", reward_weights=weights)
+        frames = warehouse.reference("CARTON", "full")
+        self.assertEqual(sum(frame["rewards"].get("Pickup", 0) for frame in frames), 5)
+        self.assertEqual(sum(frame["rewards"].get("Packing", 0) for frame in frames), 20)
+
+        frames = fulfillment_reference(CASES[0], weights=weights)
+        orders = frames[-1]["shift"]["orders"]
+        for term, event, amount in (("Pickup", "pickup_tick", 5), ("Packing", "pack_tick", 20)):
+            total = sum(frame["rewards"].get(term, 0) for frame in frames)
+            self.assertGreater(total, 0)
+            self.assertEqual(total, amount * sum(order[event] is not None for order in orders))
 
     def test_custom_weights_apply_to_training_replay_and_reference(self):
         session = DashboardSession()
@@ -112,6 +128,7 @@ class DashboardRewardsTest(TestCase):
             {"profile": "sparse"}, {"exposure_cost": 0}, {"reward_weights": []},
             {"reward_weights": {"time_cost": True}}, {"reward_weights": {"energy_cost": float("inf")}},
             {"reward_weights": {"blocked_cost": -1}}, {"reward_weights": {"exposure_cost": 0}},
+            {"reward_weights": {"pickup_reward": 5}}, {"reward_weights": {"packing_reward": 5}},
         ):
             with self.subTest(settings=settings), self.assertRaises(ValueError):
                 self.start(DashboardSession(), **settings)

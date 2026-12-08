@@ -13,6 +13,7 @@ from fleet import (
     FleetRun, fleet_reference,
 )
 from fulfillment import CASES as SHIFT_CASES, CELLS as SHIFT_CELLS, QUEUE_BAYS, SHIFT_TICKS, FulfillmentRun, fulfillment_reference
+from study_evaluation import evaluate_study_policy
 from warehouse import (
     AGENTS, BATTERY_CAPACITY, BATTERY_STARTS, CHARGER, DOCK, ENERGY_SCALE, EXPLORATION_DEFAULTS,
     FLOOR_PLANS, HELD_OUT_LAYOUT, HORIZON, LAYOUT, PACKING_STATION, PICK_BAYS, REPLENISHMENT_ROUTE,
@@ -115,7 +116,7 @@ def run_type_for(environment):
 def resolve_reward_weights(payload, defaults):
     weights = payload.get("reward_weights", {})
     if not isinstance(weights, dict) or weights.keys() - asdict(defaults).keys():
-        raise ValueError("Use delivery_reward, time_cost, energy_cost, blocked_cost, or failure_cost for reward weights.")
+        raise ValueError(f"Use the supported reward weights: {', '.join(asdict(defaults))}.")
     for value in weights.values():
         if type(value) not in (int, float) or not MIN_REWARD_WEIGHT <= value <= MAX_REWARD_WEIGHT:
             raise ValueError(f"Enter reward weights from {MIN_REWARD_WEIGHT:,} to {MAX_REWARD_WEIGHT:,}.")
@@ -146,6 +147,10 @@ def training_config(payload):
         "round_trip": False, "environment": environment,
         "reward_weights": resolve_reward_weights(payload, run_type_for(environment).reward_weights),
     }
+    if environment in ("navigation", "stocked_racks", "charging_dock") and config["reward_weights"].packing_reward:
+        raise ValueError("Packing rewards require a packing environment.")
+    if environment == "navigation" and config["reward_weights"].pickup_reward:
+        raise ValueError("Pickup rewards require an environment with item pickup.")
     battery_protocol_environments = {
         "charging_dock", "pack_and_stage", "multiple_layouts", "shared_aisles", FleetRun.environment,
     }
@@ -269,6 +274,7 @@ class DashboardSession:
     def __init__(self):
         self.run = None
         self.run_id = None
+        self.run_config = None
         self.last_batch = None
         self.factory_sessions = OrderedDict()
 
@@ -309,6 +315,7 @@ class DashboardSession:
                                          FleetRun.environment, FulfillmentRun.environment):
                 config["battery_capacity"] = BATTERY_CAPACITY / ENERGY_SCALE
             self.run_id = uuid4().hex
+            self.run_config = config
             self.last_batch = None
             return {"run_id": self.run_id, "config": config}
         if self.run is None or payload.get("run_id") != self.run_id:
@@ -328,6 +335,11 @@ class DashboardSession:
             result = self.run.advance(10)
             self.last_batch = (cursor, result)
             return result
+        if action == "study-evaluate":
+            if len(self.run.history) != self.run.total:
+                raise ValueError("Complete training before running the study evaluation.")
+            return evaluate_study_policy(self.run_config["environment"], self.run, self.run_config["seed"],
+                                         payload.get("panel"))
         if action == "evaluate":
             if not isinstance(self.run, FleetRun) or len(self.run.history) != self.run.total:
                 raise ValueError("Complete fleet training before evaluating a tuning run.")

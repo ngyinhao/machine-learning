@@ -7,7 +7,7 @@ from shutil import copyfile, copytree
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 SITE_ROOT = PROJECT_ROOT / "sites" / "warehouse-rl-lab"
-SIMULATOR_FILES = ("agents.py", "warehouse.py", "fleet.py", "fulfillment.py", "dashboard_api.py")
+SIMULATOR_FILES = ("agents.py", "warehouse.py", "fleet.py", "fulfillment.py", "dashboard_api.py", "study_evaluation.py")
 
 
 def simulator_provenance():

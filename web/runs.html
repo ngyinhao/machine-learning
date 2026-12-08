@@ -43,7 +43,10 @@
     <section id="run-detail" class="run-detail" aria-live="polite" hidden>
       <div class="detail-heading">
         <div><h2 id="detail-name"></h2><p id="detail-meta"></p></div>
-        <a id="detail-factory" class="site-link" href="">Open in Factory Display</a>
+        <div class="detail-actions">
+          <a id="detail-factory" class="site-link" href="">Open in Factory Display</a>
+          <button type="button" id="delete-run">Delete saved run</button>
+        </div>
       </div>
       <dl id="detail-metrics" class="detail-metrics"></dl>
       <p id="detail-notes" hidden></p>

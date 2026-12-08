@@ -68,6 +68,8 @@ class ShiftEvent:
     depleted: int
     active: int
     denied: int
+    picked_up: int = 0
+    packed: int = 0
 
 
 class FulfillmentWarehouse:
@@ -287,7 +289,10 @@ class FulfillmentWarehouse:
         self._release_and_dispatch()
         if self.tick == SHIFT_TICKS:
             self.outcome = "delivered" if all(order.delivery_tick is not None for order in self.orders) else "shift_ended"
-        return ShiftEvent(energy / ENERGY_SCALE, delivered, depleted, active, sum(self.denied))
+        serviced_orders = tuple(self.order_for(robot) for robot in self.robots)
+        return ShiftEvent(energy / ENERGY_SCALE, delivered, depleted, active, sum(self.denied),
+                          sum(order is not None and order.pickup_tick == self.tick for order in serviced_orders),
+                          sum(order is not None and order.pack_tick == self.tick for order in serviced_orders))
 
     def _service(self, index, action, existing_packing):
         robot = self.robots[index]
@@ -374,6 +379,8 @@ def shift_rewards(event, _outcome, weights=SHIFT_REWARD_WEIGHTS):
         "Energy": -weights.energy_cost * event.energy,
         "Blocked": -weights.blocked_cost * event.denied,
         "Failure": -weights.failure_cost * event.depleted,
+        "Pickup": weights.pickup_reward * event.picked_up,
+        "Packing": weights.packing_reward * event.packed,
     }
 
 
