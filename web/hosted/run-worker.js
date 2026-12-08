@@ -1,5 +1,6 @@
 const assets = __STATIC_ASSETS__;
 const maximumBytes = 12 * 1024 * 1024;
+const maximumEpisodes = 24000;
 const runIdPattern = /^[a-f0-9]{32}$/;
 const phases = [
   "navigation", "stocked_racks", "charging_dock", "pack_and_stage", "multiple_layouts",
@@ -44,7 +45,7 @@ function validArchive(archive) {
     && typeof archive.name === "string" && archive.name.trim().length > 0 && archive.name.trim().length <= 80
     && typeof archive.notes === "string" && archive.notes.length <= 1000
     && Array.isArray(archive.history) && archive.history.length === summary?.episodes
-    && Number.isInteger(summary.episodes) && summary.episodes > 0 && summary.episodes <= 12000
+    && Number.isInteger(summary.episodes) && summary.episodes > 0 && summary.episodes <= maximumEpisodes
     && Array.isArray(archive.factory?.floor?.cells) && archive.factory.floor.cells.length === 10
     && Array.isArray(archive.replay?.frames) && archive.replay.frames.length > 1
     && typeof archive.provenance?.simulator_sha256 === "string"
