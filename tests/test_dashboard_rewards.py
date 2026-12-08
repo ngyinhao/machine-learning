@@ -1,9 +1,10 @@
 from unittest import TestCase
+from unittest.mock import patch
 
-from dashboard_api import DashboardSession
-from fleet import FLEET_LOW_CHARGE_CASES, FLEET_STANDARD_CASES
-from fulfillment import ShiftEvent, shift_rewards
-from warehouse import BATTERY_CAPACITY, RewardWeights
+from dashboard_api import DashboardSession, run_type_for, training_config
+from fleet import FLEET_LOW_CHARGE_CASES, FLEET_STANDARD_CASES, FleetRun
+from fulfillment import FulfillmentRun, ShiftEvent, shift_rewards
+from warehouse import BATTERY_CAPACITY, RewardWeights, TrainingRun
 
 
 class DashboardRewardsTest(TestCase):
@@ -75,14 +76,36 @@ class DashboardRewardsTest(TestCase):
         with self.assertRaises(ValueError):
             self.start(DashboardSession(), "continuous_fulfillment", battery_protocol="low")
 
-    def test_warm_start_requires_an_explicit_request(self):
-        scratch = DashboardSession()
-        self.start(scratch, "charging_dock")
-        self.assertEqual(scratch.run.pretraining_episodes, 0)
+    def test_legacy_warm_start_request_starts_a_fresh_run(self):
+        session = DashboardSession()
+        config = self.start(session, "charging_dock", warm_start=True)["config"]
+        self.assertEqual(session.run.total, 25)
+        self.assertFalse(session.run.agent.values)
+        self.assertEqual(config["training_protocol"], "scratch")
+        self.assertNotIn("warm_start", config)
+        self.assertNotIn("pretraining_episodes", config)
 
-        warm = DashboardSession()
-        self.start(warm, "charging_dock", warm_start=True)
-        self.assertEqual(warm.run.pretraining_episodes, 12)
+    def test_local_and_dashboard_training_match_without_route_guidance(self):
+        phases = (*TrainingRun.environments, FleetRun.environment, FulfillmentRun.environment)
+        configurations = [(phase, "dqn") for phase in phases]
+        configurations.extend((FulfillmentRun.environment, method) for method in ("q_learning", "sarsa", "ppo"))
+        retired_methods = (
+            "warehouse.Warehouse.layout_observation", "warehouse.dqn_potential",
+            "fleet.FleetWarehouse.observe", "fulfillment.FulfillmentWarehouse.observe",
+        )
+        guards = {method: patch(method, side_effect=AssertionError(method)) for method in retired_methods}
+        for guard in guards.values():
+            guard.start()
+            self.addCleanup(guard.stop)
+        for phase, method in configurations:
+            with self.subTest(phase=phase, method=method):
+                settings = {"episodes": 25, "seed": 42, "algorithm": method, "environment": phase}
+                local_run = run_type_for(phase)(**training_config(settings))
+                website = DashboardSession()
+                run_id = website.dispatch("start", settings)["run_id"]
+                local_run.advance(10)
+                website.dispatch("advance", {"run_id": run_id, "cursor": 0})
+                self.assertEqual(local_run.history, website.run.history)
 
     def test_invalid_weights_and_retired_presets_are_rejected(self):
         for settings in (

@@ -101,7 +101,7 @@ The completion rate and mean return show the latest 25 training episodes, or all
 
 The dashboard shows `N/A` and the CSV leaves ε blank for methods without ε-greedy exploration.
 
-All six learners are available in V0–V7. V6 and V7 train a separate learner per AMR using local observations, legal actions, and the team reward. In V2 and V3, Q-learning and SARSA can start from scratch or use the explicit **Practice, then transfer policy** option; the exported CSV records the selected setting and pretraining budget. The [phase log](research/Warehouse_Phase_Log.md) records the earlier IPPO and MAPPO pilots.
+All six learners are available in V0–V7. Every new run starts with a fresh policy and learns from the environment's event rewards. Each learner receives task state and legal actions. V6 and V7 use local observations and the team reward. Reference routes remain available for replay and comparison. Training CSVs identify this setup with `training_protocol=scratch`. The [phase log](research/Warehouse_Phase_Log.md) records earlier pilots.
 
 ## Warehouse simulator
 

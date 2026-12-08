@@ -367,11 +367,11 @@ class FleetPPOSettings:
 
 
 class FleetPPO:
-    def __init__(self, *, centralized, settings=FleetPPOSettings()):
+    def __init__(self, *, centralized, settings=FleetPPOSettings(), actor_features=7, value_features=8):
         self.centralized = centralized
         self.settings = settings
-        self.actors = [list(FLEET_ACTION_PRIOR) for _ in range(2)]
-        self.critics = [[0.0] * 16] if centralized else [[0.0] * 8 for _ in range(2)]
+        self.actors = [[0.0] * actor_features for _ in range(2)]
+        self.critics = [[0.0] * (2 * value_features)] if centralized else [[0.0] * value_features for _ in range(2)]
 
     @staticmethod
     def probabilities(weights, observation):

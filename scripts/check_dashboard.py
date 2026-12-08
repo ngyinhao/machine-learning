@@ -420,7 +420,7 @@ def check_charging_dock(page):
     choose_setting(page, "environment", "charging_dock")
     page.locator("#configure").click()
     expect(page.locator("#battery-protocol")).to_have_value("full")
-    expect(page.locator("#warm-start")).to_have_value("scratch")
+    expect(page.locator("#warm-start")).to_have_count(0)
     page.locator("#close-config").click()
     preview_warehouse(page)
     expect(page.locator("#trace-limit")).to_have_text("0 / 14")
@@ -439,21 +439,20 @@ def check_charging_dock(page):
     expect(page.locator("#trace-limit")).to_have_text("0 / 14")
     page.locator("#scrub").fill("1")
     expect(page.locator("#battery-status")).to_have_text("Battery 49 / 50 units (98%) · Charging ticks 0")
-    choose_setting(page, "warm-start", "warm")
-
     page.locator("#start").click()
     expect(page.locator("#status")).to_have_text("Complete")
-    expect(page.locator("#progress")).to_have_attribute("value", "13")
+    expect(page.locator("#progress")).to_have_attribute("value", "25")
     check_policy_replay(page)
     expect(page.locator("#policy-evaluation")).to_contain_text("2 across orders with full-charge starts")
     expect(page.locator("#policy-evaluation")).to_contain_text("Battery depletions")
     page.locator("#reference").click()
     expect(page.locator("#trace-limit")).to_have_text("0 / 14")
     records = exported_episodes(page)
-    assert len(records) == 13
+    assert len(records) == 25
     assert {record["battery_case"] for record in records} == {"full"}
-    assert {record["pretraining_episodes"] for record in records} == {"12"}
-    assert {record["target_episodes"] for record in records} == {"13"}
+    assert {record["training_protocol"] for record in records} == {"scratch"}
+    assert "pretraining_episodes" not in records[0]
+    assert "warm_start" not in records[0]
     assert all(record["end_charge"] and record["charge_ticks"] for record in records)
 
 
@@ -478,17 +477,15 @@ def check_pack_and_stage(page):
     choose_setting(page, "battery-protocol", "low")
     expect(page.locator("#trace-limit")).to_have_text("0 / 21")
     choose_setting(page, "battery-protocol", "full")
-    choose_setting(page, "warm-start", "warm")
-
     page.locator("#start").click()
     expect(page.locator("#status")).to_have_text("Complete")
-    expect(page.locator("#progress")).to_have_attribute("value", "13")
+    expect(page.locator("#progress")).to_have_attribute("value", "25")
     check_policy_replay(page)
     expect(page.locator("#policy-evaluation")).to_contain_text("2 across orders with full-charge starts")
     page.locator("#reference").click()
     expect(page.locator("#trace-limit")).to_have_text("0 / 17")
     records = exported_episodes(page)
-    assert {record["pretraining_episodes"] for record in records} == {"12"}
+    assert {record["training_protocol"] for record in records} == {"scratch"}
     assert {record["environment"] for record in records} == {"pack_and_stage"}
     assert {record["initial_charge"] for record in records} == {"50"}
     assert all("pack_tick" in record for record in records)
@@ -760,9 +757,8 @@ def check_single_robot_algorithms(page):
         expect(page.locator("#policy-evaluation")).to_be_visible()
         records = exported_episodes(page)
         assert {record["algorithm"] for record in records} == {method}
-        assert len(records) == (13 if phase == "pack_and_stage" else 25)
-        if phase == "charging_dock":
-            assert {record["pretraining_episodes"] for record in records} == {"0"}
+        assert len(records) == 25
+        assert {record["training_protocol"] for record in records} == {"scratch"}
         if phase == "multiple_layouts":
             assert {record["layout"] for record in records} == {"original", "parallel"}
     choose_setting(page, "environment", "stocked_racks")

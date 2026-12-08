@@ -51,7 +51,6 @@ const hasPacking = (environment) => environment === "pack_and_stage" || hasLayou
 const hasBattery = (environment) => environment === "charging_dock" || hasPacking(environment);
 const usesBatteryProtocol = (environment) => hasBattery(environment) || environment === "two_learning_robots";
 const selectedBatteryProtocols = new Map();
-const selectedTrainingStarts = new Map();
 const batteryStatusText = (charge, capacity) =>
   `Battery ${number(charge)} / ${number(capacity)} units (${number(100 * charge / capacity, 0)}%)`;
 const layoutSuffix = (result) => result.layout ? ` · ${floorPlan(result.layout).name}` : "";
@@ -366,12 +365,7 @@ function showRewardWeights() {
   showNumericFields(rewardWeightFields, "reward-weight", fields, edits);
 }
 
-function usesWarmStart(environment, algorithm) {
-  return (environment === "charging_dock" || environment === "pack_and_stage")
-    && (algorithm === "q_learning" || algorithm === "sarsa");
-}
-
-function updateEnvironmentNote(environment, algorithm) {
+function updateEnvironmentNote(environment) {
   const note = byId("environment-note");
   const environmentNotes = {
     navigation: "Deliver the loaded parcel to the dock within 100 ticks.",
@@ -383,14 +377,7 @@ function updateEnvironmentNote(environment, algorithm) {
     two_learning_robots: "Each AMR learns from its own observations and the shared reward for staging both orders.",
     continuous_fulfillment: "An 80-tick shift releases orders in waves. AMRs wait in marked bays for one packing slot.",
   };
-  const practiceNotes = {
-    charging_dock: "Training practices on V1 for the first half of the episodes.",
-    pack_and_stage: "The first half of training runs without battery limits.",
-  };
   note.textContent = environmentNotes[environment] ?? "";
-  if (usesWarmStart(environment, algorithm) && byId("warm-start").value === "warm") {
-    note.textContent += ` ${practiceNotes[environment]}`;
-  }
 }
 
 function updateEnvironmentSettings() {
@@ -401,12 +388,10 @@ function updateEnvironmentSettings() {
   const defaultAlgorithm = layouts || shared ? "dqn" : "q_learning";
   byId("algorithm").value = selectedAlgorithms.get(environment) ?? defaultAlgorithm;
   byId("battery-protocol").value = selectedBatteryProtocols.get(environment) ?? "full";
-  byId("warm-start").value = selectedTrainingStarts.get(environment) ?? "scratch";
   if (usesBatteryProtocol(environment)) byId("charge-preview").value = byId("battery-protocol").value;
-  updateEnvironmentNote(environment, byId("algorithm").value);
+  updateEnvironmentNote(environment);
   byId("layout-training-setting").hidden = !layouts;
   byId("battery-protocol-setting").hidden = !usesBatteryProtocol(environment);
-  byId("warm-start-setting").hidden = !usesWarmStart(environment, byId("algorithm").value);
   byId("charge-preview-setting").hidden = !charging || (shared && byId("aisle-preview").value !== "carton");
   byId("preview-floor-setting").hidden = !layouts;
   byId("aisle-preview-setting").hidden = !shared;
@@ -1176,7 +1161,13 @@ function refreshPresets(selected = "") {
       if (!key?.startsWith(prefix)) continue;
       try {
         const { name, values } = JSON.parse(localStorage.getItem(key));
-        if (typeof name === "string" && values && typeof values === "object") options.push(new Option(name, key));
+        if (typeof name === "string" && values && typeof values === "object") {
+          if (Object.hasOwn(values, "warm-start")) {
+            delete values["warm-start"];
+            localStorage.setItem(key, JSON.stringify({ name, values }));
+          }
+          options.push(new Option(name, key));
+        }
       } catch {
         continue;
       }
@@ -1290,7 +1281,6 @@ setup.addEventListener("submit", async (event) => {
   };
   if (hasLayouts(config.environment)) config.layout_training = byId("layout-training").value;
   if (usesBatteryProtocol(config.environment)) config.battery_protocol = byId("battery-protocol").value;
-  if (usesWarmStart(config.environment, config.algorithm)) config.warm_start = byId("warm-start").value === "warm";
   const previousStatus = status;
   configDialog.close();
   pending = true;
@@ -1306,7 +1296,7 @@ setup.addEventListener("submit", async (event) => {
     if (hasFleet(config.environment)) configureFleetCases(config.environment);
     history.length = 0;
     averages.length = 0;
-    total = runConfig.target_episodes ?? config.episodes;
+    total = config.episodes;
     latestTrace = null;
     byId("run-name").value = "";
     byId("run-notes").value = "";
@@ -1344,8 +1334,6 @@ byId("algorithm").addEventListener("change", () => {
   const environment = byId("environment").value;
   const algorithm = byId("algorithm").value;
   selectedAlgorithms.set(environment, algorithm);
-  byId("warm-start-setting").hidden = !usesWarmStart(environment, algorithm);
-  updateEnvironmentNote(environment, algorithm);
   showHyperparameters();
 });
 byId("environment").addEventListener("change", () => {
@@ -1358,10 +1346,6 @@ byId("battery-protocol").addEventListener("change", () => {
   selectedBatteryProtocols.set(byId("environment").value, protocol);
   byId("charge-preview").value = protocol;
   if (traceMode === "preview") previewWarehouse();
-});
-byId("warm-start").addEventListener("change", () => {
-  selectedTrainingStarts.set(byId("environment").value, byId("warm-start").value);
-  updateEnvironmentNote(byId("environment").value, byId("algorithm").value);
 });
 byId("charge-preview").addEventListener("change", previewWarehouse);
 byId("preview-floor").addEventListener("change", previewWarehouse);

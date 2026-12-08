@@ -156,8 +156,6 @@ def training_config(payload):
         config["battery_protocol"] = battery_protocol
     elif "battery_protocol" in payload:
         raise ValueError("Starting-charge protocols are unavailable in this environment.")
-    if environment in ("charging_dock", "pack_and_stage") or "warm_start" in payload:
-        config["warm_start"] = payload.get("warm_start", False)
     if environment == "multiple_layouts" or "layout_training" in payload:
         config["layout_training"] = payload.get("layout_training", "original")
     fleet = environment in (FleetRun.environment, FulfillmentRun.environment)
@@ -184,7 +182,7 @@ def factory_evaluation(archive, case_index, sample):
     if not isinstance(archive, dict):
         raise ValueError("Open a saved training run first.")
     snapshot = archive.get("policy")
-    if not isinstance(snapshot, dict) or snapshot.get("version") != 1:
+    if not isinstance(snapshot, dict) or snapshot.get("version") not in (1, 2):
         raise ValueError("This run has a recorded replay. Save a new run to evaluate its policy live.")
     config = archive.get("config")
     replay = archive.get("replay")
@@ -197,8 +195,7 @@ def factory_evaluation(archive, case_index, sample):
     if not isinstance(recorded, dict) or not isinstance(floor, dict):
         raise ValueError("The saved run is missing its evaluation scenario.")
     config = training_config(config)
-    config["warm_start"] = False
-    run = run_type_for(config["environment"])(**config)
+    run = run_type_for(config["environment"])(**config, _legacy_policy=snapshot["version"] == 1)
     run.history = history
     agents = evaluation_agents(run)
     maximum_size = 96 * 1024 * 1024
@@ -307,17 +304,12 @@ class DashboardSession:
             run_type = run_type_for(config["environment"])
             self.run = run_type(**config)
             config["reward_weights"] = asdict(self.run.reward_weights)
+            config["training_protocol"] = "scratch"
             if config["environment"] in ("charging_dock", "pack_and_stage", "multiple_layouts", "shared_aisles",
                                          FleetRun.environment, FulfillmentRun.environment):
                 config["battery_capacity"] = BATTERY_CAPACITY / ENERGY_SCALE
             self.run_id = uuid4().hex
             self.last_batch = None
-            if config["environment"] in ("charging_dock", "pack_and_stage"):
-                config.update(
-                    target_episodes=self.run.total,
-                    pretraining_episodes=self.run.pretraining_episodes,
-                    pretraining_ticks=self.run.pretraining_ticks,
-                )
             return {"run_id": self.run_id, "config": config}
         if self.run is None or payload.get("run_id") != self.run_id:
             raise LookupError("Unknown run")
@@ -326,7 +318,7 @@ class DashboardSession:
                 raise ValueError("Finish training before saving a runnable policy.")
             weights = [policy_snapshot(agent) for agent in evaluation_agents(self.run)]
             serialized = json.dumps(weights, separators=(",", ":"), allow_nan=False).encode("utf-8")
-            return {"version": 1, "weights_gzip": b64encode(compress(serialized, compresslevel=3)).decode("ascii")}
+            return {"version": 2, "weights_gzip": b64encode(compress(serialized, compresslevel=3)).decode("ascii")}
         if action == "advance":
             cursor = payload.get("cursor")
             if self.last_batch is not None and cursor == self.last_batch[0]:

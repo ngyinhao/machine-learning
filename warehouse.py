@@ -1,6 +1,6 @@
 from collections import deque
 from copy import copy
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import cache
 from random import Random
 
@@ -156,6 +156,13 @@ class LayoutObservation:
     remaining_steps: int
 
 
+@dataclass(frozen=True)
+class PolicyObservation:
+    features: tuple
+    actions: tuple
+    key: tuple
+
+
 class Warehouse:
     def __init__(self, *, round_trip=None, order=None, battery_case=None, packing=False,
                  layout=ORIGINAL_LAYOUT):
@@ -198,6 +205,24 @@ class Warehouse:
         if self.charge is not None:
             navigation += (self.charge,)
         return navigation
+
+    def policy_observation(self):
+        actions = FLOOR_ACTIONS[self.layout][self.position]
+        pickup = self.floor.pick_bays[self.order][1] if self.order is not None else self.floor.dock
+        features = (
+            *(coordinate / 9 for coordinate in self.position),
+            *(coordinate / 9 for coordinate in pickup),
+            *(coordinate / 9 for coordinate in self.floor.dock),
+            *(coordinate / 9 for coordinate in self.floor.packing_station),
+            *(coordinate / 9 for coordinate in self.floor.start),
+            float(self.order is not None), float(self.cargo is not None), float(self.packing),
+            float(self.pack_tick is not None), float(self.delivery_tick is not None), float(self.round_trip),
+            (HORIZON - self.tick) / HORIZON,
+            1.0 if self.charge is None else self.charge / self.battery_capacity,
+            *(float(self.layout == layout) for layout in FLOOR_PLANS),
+            *(float(action in actions) for action in range(len(ACTIONS))),
+        )
+        return PolicyObservation(features, actions, (self.layout, self.position, *self.state[2:]))
 
     def layout_observation(self):
         waypoints = []
@@ -378,6 +403,15 @@ class SharedWarehouse(Warehouse):
         primary_target = move_target(self.position, action) if can_move else self.position
         return resolve_aisle_moves(self.position, self.scripted_robot, primary_target, scripted_target)
 
+    def policy_observation(self):
+        observation = super().policy_observation()
+        features = (
+            *observation.features,
+            *(coordinate / 9 for coordinate in self.scripted_robot),
+            max(0, self.release_tick - self.tick) / HORIZON,
+        )
+        return replace(observation, features=features)
+
     def layout_observation(self):
         observation = super().layout_observation()
         scripted_target = REPLENISHMENT_ROUTE[self._next_script_index()]
@@ -541,14 +575,15 @@ class TrainingRun:
     def __init__(self, *, episodes, seed, algorithm, round_trip=None,
                  environment="navigation", warm_start=False, alpha=None, gamma=None, epsilon_min=None,
                  decay_fraction=None, initial_q=None, packing_practice=False, layout_training="original",
-                 battery_protocol="full", reward_weights=None):
+                 battery_protocol="full", reward_weights=None, _legacy_policy=False):
         if environment not in self.environments:
             raise ValueError("Choose a supported warehouse environment.")
         if not isinstance(algorithm, str) or algorithm not in AGENTS:
             raise ValueError("Choose a supported single-robot algorithm.")
         self.multiple_layouts = environment == "multiple_layouts"
         self.shared_aisles = environment == "shared_aisles"
-        self.uses_layout_observation = environment != "navigation" and algorithm == "dqn"
+        self.legacy_policy = _legacy_policy
+        self.uses_layout_observation = _legacy_policy and environment != "navigation" and algorithm == "dqn"
         navigation = environment == "navigation"
         if round_trip is not None and (type(round_trip) is not bool or (round_trip and not navigation)):
             raise ValueError("Only navigation supports a return home.")
@@ -562,14 +597,9 @@ class TrainingRun:
             raise ValueError("Choose a supported starting-charge protocol.")
         if not battery_enabled and battery_protocol != "full":
             raise ValueError("Low-charge trials require a battery-enabled environment.")
-        if type(warm_start) is not bool or (
-            warm_start and (environment not in ("charging_dock", "pack_and_stage") or not battery_enabled
-                            or algorithm not in TABULAR_DEFAULTS)
-        ):
-            raise ValueError("Warm start is available for Q-learning and SARSA in Charging dock and Pack and stage.")
-        self.pretraining_episodes = episodes // 2 if warm_start else 0
-        self.pretraining_ticks = 0
-        self.total = episodes - self.pretraining_episodes
+        if warm_start is not False:
+            raise ValueError("Training starts from scratch.")
+        self.total = episodes
         self.seed = seed
         if reward_weights is not None:
             self.reward_weights = reward_weights
@@ -587,11 +617,12 @@ class TrainingRun:
         defaults = TABULAR_DEFAULTS.get(algorithm, EXPLORATION_DEFAULTS)
         self.epsilon_min = defaults["epsilon_min"] if epsilon_min is None else epsilon_min
         self.decay_fraction = defaults["decay_fraction"] if decay_fraction is None else decay_fraction
-        if self.uses_layout_observation:
+        if algorithm == "dqn" and (not self.legacy_policy or self.uses_layout_observation):
             sample = self._warehouse(self.order_choices[0], self.battery_choices[0], ORIGINAL_LAYOUT,
                                      self.release_choices[0])
+            observation = self._observation(sample)
             self.agent = DQN(0, 0, HORIZON, len(ACTIONS), GAMMA, seed,
-                             feature_count=len(sample.layout_observation().features))
+                             feature_count=len(observation.features))
         elif algorithm in TABULAR_DEFAULTS:
             valid_actions = {
                 (layout, position): actions
@@ -601,31 +632,20 @@ class TrainingRun:
             self.agent = AGENTS[algorithm](
                 len(ACTIONS), defaults["gamma"] if gamma is None else gamma, algorithm == "sarsa",
                 defaults["alpha"] if alpha is None else alpha,
-                defaults["initial_q"] if initial_q is None else initial_q, valid_actions,
+                defaults["initial_q"] if initial_q is None else initial_q,
+                valid_actions if self.legacy_policy else None,
             )
         else:
             self.agent = AGENTS[algorithm](seed, self.round_trip)
         self.history = []
-        if self.pretraining_episodes:
-            warmup = TrainingRun(
-                episodes=self.pretraining_episodes, seed=seed, algorithm=algorithm,
-                environment="pack_and_stage" if self.packing else "stocked_racks", packing_practice=self.packing,
-                alpha=alpha, gamma=gamma, epsilon_min=epsilon_min, decay_fraction=decay_fraction, initial_q=initial_q,
-                reward_weights=self.reward_weights,
-            )
-            warmup.advance(warmup.total)
-            self.pretraining_ticks = sum(result["steps"] for result in warmup.history)
-            self.agent.values.update({
-                (*key, charge): values.copy()
-                for key, values in warmup.agent.values.items()
-                for charge in range(BATTERY_CAPACITY + 1)
-            })
 
     def _warehouse(self, order, battery_case, layout, release_tick):
         return create_warehouse(self.round_trip, order, battery_case,
                                 packing=self.packing, layout=layout, release_tick=release_tick)
 
     def _observation(self, environment):
+        if not self.legacy_policy:
+            return environment.policy_observation()
         if self.uses_layout_observation:
             return environment.layout_observation()
         state = environment.state
@@ -637,6 +657,8 @@ class TrainingRun:
         return collect_episode(self._episode_steps(environment, random_source, epsilon, learn, trace, episode), trace)
 
     def _episode_steps(self, environment, random_source, epsilon, learn, trace, episode):
+        if learn and self.legacy_policy:
+            raise ValueError("Archived policies are available for evaluation only.")
         totals = dict.fromkeys(REWARD_TERMS, 0.0)
         if trace:
             yield environment.frame()
@@ -660,11 +682,7 @@ class TrainingRun:
             if next_state is not None and self.agent.select_before_update:
                 next_action = self.agent.select(next_state, epsilon, random_source, learn)
             if learn:
-                reward = sum(rewards.values())
-                if self.uses_layout_observation:
-                    future = next_state.remaining_steps if next_state is not None else 0
-                    reward += 2 * (state.remaining_steps - GAMMA * future)
-                self.agent.observe(state, action, reward, next_state, next_action)
+                self.agent.observe(state, action, sum(rewards.values()), next_state, next_action)
             if next_state is not None and not self.agent.select_before_update:
                 next_action = self.agent.select(next_state, epsilon, random_source, learn)
             action = next_action

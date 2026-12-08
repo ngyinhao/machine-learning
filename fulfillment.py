@@ -3,7 +3,7 @@ from dataclasses import asdict, dataclass
 from functools import cache
 from itertools import product
 
-from fleet import FLEET_CHARGERS, FleetObservation, FleetRun
+from fleet import FLEET_CHARGERS, FleetObservation, FleetRun, policy_observation
 from warehouse import (
     ACTIONS, BATTERY_CAPACITY, CHARGE_RATE, DOCK, ENERGY_SCALE, IDLE_ENERGY, LAYOUT, MOVE_ENERGY, PACKING_STATION,
     PICK_BAYS, WAIT, RewardWeights, legal_moves, move_target, resolve_aisle_moves,
@@ -199,6 +199,37 @@ class FulfillmentWarehouse:
             )
             remaining = self._remaining_steps(index, order, target, distance)
             observations.append(FleetObservation(actions, features, value, remaining, key))
+        return tuple(observations)
+
+    def policy_observations(self):
+        observations = []
+        for index, robot in enumerate(self.robots):
+            peer = self.robots[1 - index]
+            order = self.order_for(robot)
+            home = FLEET_CHARGERS[index]
+            carrying = order is not None and order.pickup_tick is not None
+            packed = order is not None and order.pack_tick is not None
+            at_service = self.packing_id is not None and self.packing_id == robot.job
+            can_enter = self.packing_id is None and self.queue and self.queue[0] == robot.job
+            gate_closed = (self.packing_id is not None or self.queue) and not can_enter
+            if order is None or order.delivery_tick is not None:
+                target = home
+            elif not carrying:
+                target = PICK_BAYS[order.item][1]
+            elif packed:
+                target = DOCK
+            else:
+                target = PACKING_STATION if can_enter or at_service else QUEUE_BAYS[index]
+            actions = (WAIT,) if robot.depleted or at_service else tuple(
+                action for action in AISLES[robot.position]
+                if action == WAIT or not gate_closed or move_target(robot.position, action) != PACKING_STATION
+            )
+            observations.append(policy_observation(
+                actions, position=robot.position, peer=peer.position, target=target, home=home,
+                charge=robot.charge, carrying=carrying, packed=packed, remaining=(SHIFT_TICKS - self.tick) / SHIFT_TICKS,
+                key=(robot.position, peer.position, target, carrying, packed, robot.charge // (5 * ENERGY_SCALE)),
+                active=not robot.depleted,
+            ))
         return tuple(observations)
 
     def targets(self, actions):
