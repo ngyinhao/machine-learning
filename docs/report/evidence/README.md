@@ -1,12 +1,10 @@
 # Warehouse RL Lab Report Evidence
 
-> Historical evidence: these files were captured before the December 7, 2026 foundation-alignment cutover. They use the previous V0 round trip and phase-specific battery capacities, so they document the earlier simulator rather than validating the current one-way V0 and 50-unit V2–V7 configuration.
-
-These files were collected for the [Warehouse RL Lab research report](../Warehouse_RL_Lab_Report.md). The dated folders contain website training exports, browser replay notes, and controlled follow-up experiments run against the packaged simulator.
+The [Warehouse RL Lab research report](../Warehouse_RL_Lab_Report.md) uses the [December 8 adaptive operational study](2026-12-08-bmds2114-operational/manifest.json). It records four shortlisted learners, phase-specific training and refinement, and matched confirmation on reserved cases. The [study protocol](2026-12-08-bmds2114-operational/protocol.md) includes reproduction instructions.
 
 ## Evidence status
 
-The dated folders below are **archived pilot-study evidence** for the [4 December 2026 report](../Warehouse_RL_Lab_Report.md). They are immutable evidence for the simulator releases recorded in each folder. They must not be used as the result source for a later dashboard release or a future rerun unless the new report explicitly identifies them as historical comparison data.
+The December 1–4 folders retain the pilot evidence from before foundation alignment. They record the previous V0 round trip and phase-specific battery capacities. Use these folders as historical evidence under their recorded configurations.
 
 Create each new study in its own dated folder, for example `YYYY-MM-DD-study-name/`, with:
 

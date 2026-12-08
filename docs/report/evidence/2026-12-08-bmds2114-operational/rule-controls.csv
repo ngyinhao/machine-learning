@@ -1,0 +1,35 @@
+phase,case,scenario,control,reserve,steps,passed,orders_completed,mean_cycle_ticks,depletions,stall_ticks
+v2,1,"{""item"":""CARTON"",""charge"":11,""layout"":""original"",""release"":null}",waypoint rule alone,0,17,1,1,,0,0
+v2,2,"{""item"":""CARTON"",""charge"":19,""layout"":""original"",""release"":null}",waypoint rule alone,0,14,1,1,,0,0
+v2,3,"{""item"":""CARTON"",""charge"":36,""layout"":""original"",""release"":null}",waypoint rule alone,0,14,1,1,,0,0
+v2,4,"{""item"":""REFILL"",""charge"":11,""layout"":""original"",""release"":null}",waypoint rule alone,0,17,1,1,,0,0
+v2,5,"{""item"":""REFILL"",""charge"":19,""layout"":""original"",""release"":null}",waypoint rule alone,0,14,1,1,,0,0
+v2,6,"{""item"":""REFILL"",""charge"":36,""layout"":""original"",""release"":null}",waypoint rule alone,0,14,1,1,,0,0
+v3,1,"{""item"":""CARTON"",""charge"":11,""layout"":""original"",""release"":null}",waypoint rule alone,0,22,1,1,,0,0
+v3,2,"{""item"":""CARTON"",""charge"":19,""layout"":""original"",""release"":null}",waypoint rule alone,0,17,1,1,,0,0
+v3,3,"{""item"":""CARTON"",""charge"":36,""layout"":""original"",""release"":null}",waypoint rule alone,0,17,1,1,,0,0
+v3,4,"{""item"":""REFILL"",""charge"":11,""layout"":""original"",""release"":null}",waypoint rule alone,0,22,1,1,,0,0
+v3,5,"{""item"":""REFILL"",""charge"":19,""layout"":""original"",""release"":null}",waypoint rule alone,0,17,1,1,,0,0
+v3,6,"{""item"":""REFILL"",""charge"":36,""layout"":""original"",""release"":null}",waypoint rule alone,0,17,1,1,,0,0
+v4,1,"{""item"":""CARTON"",""charge"":11,""layout"":""cross_aisle"",""release"":null}",waypoint rule alone,0,18,1,1,,0,0
+v4,2,"{""item"":""CARTON"",""charge"":19,""layout"":""cross_aisle"",""release"":null}",waypoint rule alone,0,15,1,1,,0,0
+v4,3,"{""item"":""CARTON"",""charge"":36,""layout"":""cross_aisle"",""release"":null}",waypoint rule alone,0,15,1,1,,0,0
+v4,4,"{""item"":""REFILL"",""charge"":11,""layout"":""cross_aisle"",""release"":null}",waypoint rule alone,0,22,1,1,,0,0
+v4,5,"{""item"":""REFILL"",""charge"":19,""layout"":""cross_aisle"",""release"":null}",waypoint rule alone,0,17,1,1,,0,0
+v4,6,"{""item"":""REFILL"",""charge"":36,""layout"":""cross_aisle"",""release"":null}",waypoint rule alone,0,17,1,1,,0,0
+v5,1,"{""item"":""CARTON"",""charge"":11,""layout"":""original"",""release"":6}",waypoint rule alone,0,22,1,1,,0,0
+v5,2,"{""item"":""CARTON"",""charge"":11,""layout"":""original"",""release"":11}",waypoint rule alone,0,22,1,1,,0,0
+v5,3,"{""item"":""CARTON"",""charge"":19,""layout"":""original"",""release"":6}",waypoint rule alone,0,17,1,1,,0,0
+v5,4,"{""item"":""CARTON"",""charge"":19,""layout"":""original"",""release"":11}",waypoint rule alone,0,17,1,1,,0,0
+v5,5,"{""item"":""CARTON"",""charge"":36,""layout"":""original"",""release"":6}",waypoint rule alone,0,17,1,1,,0,0
+v5,6,"{""item"":""CARTON"",""charge"":36,""layout"":""original"",""release"":11}",waypoint rule alone,0,17,1,1,,0,0
+v5,7,"{""item"":""REFILL"",""charge"":11,""layout"":""original"",""release"":6}",waypoint rule alone,0,43,1,1,,0,0
+v5,8,"{""item"":""REFILL"",""charge"":11,""layout"":""original"",""release"":11}",waypoint rule alone,0,22,1,1,,0,0
+v5,9,"{""item"":""REFILL"",""charge"":19,""layout"":""original"",""release"":6}",waypoint rule alone,0,17,1,1,,0,0
+v5,10,"{""item"":""REFILL"",""charge"":19,""layout"":""original"",""release"":11}",waypoint rule alone,0,17,1,1,,0,0
+v5,11,"{""item"":""REFILL"",""charge"":36,""layout"":""original"",""release"":6}",waypoint rule alone,0,17,1,1,,0,0
+v5,12,"{""item"":""REFILL"",""charge"":36,""layout"":""original"",""release"":11}",waypoint rule alone,0,17,1,1,,0,0
+v7,1,"{""workload"":""variable_pace"",""releases"":[0,0,23,39,54,70],""item"":""CARTON""}",scripted dispatch with selected reserve,2,80,1,4,25.5,0,0
+v7,2,"{""workload"":""variable_pace"",""releases"":[0,0,23,39,54,70],""item"":""REFILL""}",scripted dispatch with selected reserve,2,80,1,4,23.5,0,0
+v7,3,"{""workload"":""uneven_burst"",""releases"":[0,0,7,7,15,23,23,34,40,40,56,68],""item"":""CARTON""}",scripted dispatch with selected reserve,2,80,1,4,36.5,0,0
+v7,4,"{""workload"":""uneven_burst"",""releases"":[0,0,7,7,15,23,23,34,40,40,56,68],""item"":""REFILL""}",scripted dispatch with selected reserve,2,80,1,4,35.5,0,0

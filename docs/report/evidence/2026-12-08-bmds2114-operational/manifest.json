@@ -1,0 +1,443 @@
+{
+  "study_id": "2026-12-08-bmds2114-operational",
+  "status": "complete",
+  "evidence_cutoff_sgt": "2026-12-08T12:48:35.683534+08:00",
+  "source": {
+    "base_git_commit": "806b3f70d25d075ceb28d3169c9b3aaf296ef796",
+    "sha256": {
+      "agents.py": "6ed6277bea02820ff7f5754437a602b9259dfd3a94062045528882846f9238aa",
+      "warehouse.py": "56e8bcb9304d9bc40c6cec22c776c17982324c3ad7e418d62958790a289b1114",
+      "fleet.py": "e46e8b6a5d452e635b499a6ae059e5307b8cf60543f01678af1ae0a342740cc1",
+      "fulfillment.py": "4673e9b9489ef5842cd061bc5db5ab301013f8154d005017020b90e6d7c95ec3",
+      "scripts/run_bmds2114_experiments.py": "5e74f6c49481dd308a03ffe289f40d88ef845265148a3c453500db5fd39438fb",
+      "scripts\\run_bmds2114_operational_study.py": "a025b450165788fc1b7b9e25c7e7dbda33ec1be6e858a687a8b7d3ee65ca1275"
+    },
+    "runtime": "3.13.9 | packaged by Anaconda, Inc. | (main, Oct 21 2025, 19:09:58) [MSC v.1929 64 bit (AMD64)]"
+  },
+  "protocol": "protocol.md",
+  "local_dashboard_smoke": {
+    "command": "python -B scripts/check_dashboard.py --channel msedge",
+    "status": "passed"
+  },
+  "commands": {
+    "v0": [
+      "python",
+      "-B",
+      "scripts/run_bmds2114_operational_study.py",
+      "--label",
+      "bmds2114-operational-20261208",
+      "--phase",
+      "v0"
+    ],
+    "v1": [
+      "python",
+      "-B",
+      "scripts/run_bmds2114_operational_study.py",
+      "--label",
+      "bmds2114-operational-20261208",
+      "--phase",
+      "v1"
+    ],
+    "v2": [
+      "python",
+      "-B",
+      "scripts/run_bmds2114_operational_study.py",
+      "--label",
+      "bmds2114-operational-20261208",
+      "--phase",
+      "v2"
+    ],
+    "v3": [
+      "python",
+      "-B",
+      "scripts/run_bmds2114_operational_study.py",
+      "--label",
+      "bmds2114-operational-20261208",
+      "--phase",
+      "v3"
+    ],
+    "v4": [
+      "python",
+      "-B",
+      "scripts/run_bmds2114_operational_study.py",
+      "--label",
+      "bmds2114-operational-20261208",
+      "--phase",
+      "v4"
+    ],
+    "v5": [
+      "python",
+      "-B",
+      "scripts/run_bmds2114_operational_study.py",
+      "--label",
+      "bmds2114-operational-20261208",
+      "--phase",
+      "v5"
+    ],
+    "v6": [
+      "python",
+      "-B",
+      "scripts/run_bmds2114_operational_study.py",
+      "--label",
+      "bmds2114-operational-20261208",
+      "--phase",
+      "v6"
+    ],
+    "v7": [
+      "python",
+      "-B",
+      "scripts/run_bmds2114_operational_study.py",
+      "--label",
+      "bmds2114-operational-20261208",
+      "--phase",
+      "v7"
+    ]
+  },
+  "phases": {
+    "v0": {
+      "archive": "raw/v0.zip",
+      "archive_sha256": "b1c44cfacaca49287f50487d802df3bb6e06ad58fc85c211ffd49d857661c4b5",
+      "contents_sha256": {
+        "bmds2114-operational-20261208-v0-manifest.json": "0e1da2a3c28e91419f0b9ac11d8beb132de68f947784c51226176cbd1bd087e4",
+        "bmds2114-operational-20261208-v0-runs.csv": "c8b858a926be7ba378de2c4e76dc521a62286ccab8914f44d583d5cd3ec25410",
+        "bmds2114-operational-20261208-v0-training.csv": "68247d0f514545ba330864438df9a879cb8f65ca60ef93ebcbc1f44621c60386",
+        "bmds2114-operational-20261208-v0-trials.csv": "1e85029c2c9e9f42dfa4aa7e62fd292464193a19b39edb2e6d1ed223acb81a86",
+        "bmds2114-operational-20261208-v0-summary.csv": "e270f42a84e1cdcb36973c4ee9bef8d5cb5903803dc5795413108d4c4d409e7c"
+      },
+      "distinct_fits": 161,
+      "training_rows": 30240,
+      "distinct_episodes": 29280,
+      "trial_rows": 672,
+      "champion": {
+        "name": "default",
+        "configuration": {
+          "algorithm": "q_learning",
+          "reward": {
+            "delivery_reward": 100.0,
+            "time_cost": 0.2,
+            "energy_cost": 0.05,
+            "blocked_cost": 1.0,
+            "failure_cost": 100.0
+          },
+          "hyperparameters": {
+            "alpha": 1.0,
+            "gamma": 0.85,
+            "epsilon_min": 0.02,
+            "decay_fraction": 0.85,
+            "initial_q": 100.0
+          }
+        },
+        "episodes": 160,
+        "curriculum": false,
+        "guidance": 0,
+        "coordinated": false,
+        "reserve": 0
+      },
+      "passed": 24,
+      "trials": 24,
+      "variants": 33
+    },
+    "v1": {
+      "archive": "raw/v1.zip",
+      "archive_sha256": "03eb3dbf9543e0910b359de649e3851f6f18b3edf67af114f1b74f3fd6564314",
+      "contents_sha256": {
+        "bmds2114-operational-20261208-v1-manifest.json": "4c4263557017e68587fc99dd2ccf4145146a7e80ba84793fabe75f983c861053",
+        "bmds2114-operational-20261208-v1-runs.csv": "c80c48574349f97749e7c7d86d9e020018d37b02fa4e3d4fd504918595bf2d40",
+        "bmds2114-operational-20261208-v1-training.csv": "225a73814a3cd90f2e09c3b5cd6c2abdfce83b282450e84aff2ff092018cd659",
+        "bmds2114-operational-20261208-v1-trials.csv": "a1ddd94b2c875c985d0f7a9d0302f180d6f199be0f21c31c6da4d3ddf495ab1b",
+        "bmds2114-operational-20261208-v1-summary.csv": "cd4c1f03e3f39fd9e05f0fb38d33282ed9c9544ac34b10e9cb439f33e59880f3"
+      },
+      "distinct_fits": 153,
+      "training_rows": 40800,
+      "distinct_episodes": 39360,
+      "trial_rows": 1332,
+      "champion": {
+        "name": "route_start_curriculum",
+        "configuration": {
+          "algorithm": "q_learning",
+          "reward": {
+            "delivery_reward": 100.0,
+            "time_cost": 0.5,
+            "energy_cost": 0.05,
+            "blocked_cost": 1.0,
+            "failure_cost": 100.0
+          },
+          "hyperparameters": {
+            "alpha": 1.0,
+            "gamma": 0.85,
+            "epsilon_min": 0.02,
+            "decay_fraction": 0.85,
+            "initial_q": 100.0
+          }
+        },
+        "episodes": 480,
+        "curriculum": true,
+        "guidance": 0,
+        "coordinated": false,
+        "reserve": 0
+      },
+      "passed": 48,
+      "trials": 48,
+      "variants": 33
+    },
+    "v2": {
+      "archive": "raw/v2.zip",
+      "archive_sha256": "1f269d852a6cfa5b1bb0e107a125585253f4f9803c4e2c8b304912da1f7cac6e",
+      "contents_sha256": {
+        "bmds2114-operational-20261208-v2-manifest.json": "c3fe09ba7b83660c99c782a0619916f9ec11e99c63ab9930aa20c2a9ea515b69",
+        "bmds2114-operational-20261208-v2-runs.csv": "c7bff88f7367b328036d04ad1265b4b2e17fff4e73db1c25db593b26619b94f7",
+        "bmds2114-operational-20261208-v2-training.csv": "769b69d39889dbe54a36ea5d6036dbe64d9ec4cb0bddac9ddcd8402e2c5f7a80",
+        "bmds2114-operational-20261208-v2-trials.csv": "d7b6882ff6c511c54189da8cf1e93cedac19563eaa40352365c1cb92b03d3e04",
+        "bmds2114-operational-20261208-v2-summary.csv": "3e7402b2117a76cc0e889984579e8f0a224425d755a0171686b24a48f0b93672"
+      },
+      "distinct_fits": 104,
+      "training_rows": 27830,
+      "distinct_episodes": 26450,
+      "trial_rows": 660,
+      "champion": {
+        "name": "dqn_waypoint_preference",
+        "configuration": {
+          "algorithm": "dqn",
+          "reward": {
+            "delivery_reward": 100.0,
+            "time_cost": 0.2,
+            "energy_cost": 0.05,
+            "blocked_cost": 1.0,
+            "failure_cost": 100.0
+          },
+          "hyperparameters": {
+            "gamma": 0.98,
+            "epsilon_min": 0.05,
+            "decay_fraction": 0.8
+          }
+        },
+        "episodes": 230,
+        "curriculum": true,
+        "guidance": 0.5,
+        "coordinated": false,
+        "reserve": 0
+      },
+      "passed": 48,
+      "trials": 48,
+      "variants": 25
+    },
+    "v3": {
+      "archive": "raw/v3.zip",
+      "archive_sha256": "646378fa0963996fb0fae8af716356bf320c9d08275d912a39615a0310ea3187",
+      "contents_sha256": {
+        "bmds2114-operational-20261208-v3-manifest.json": "8067b2cc43734016e71f339789c594651a1612fad4e2a2cf0c31338cf3eabfc1",
+        "bmds2114-operational-20261208-v3-runs.csv": "e572fe25eac6f09c2b3d38cb283c52a4fcdf712fd8ab04f586f20c43c028f75f",
+        "bmds2114-operational-20261208-v3-training.csv": "5578210d4897e3ba1d8e0d31d3bada2864b57a5acf1b75fec5a42a8ec49153d4",
+        "bmds2114-operational-20261208-v3-trials.csv": "548869428407cc378c1431fe3bf51310b17028b0ba65c4642f927e5e707f1c6f",
+        "bmds2114-operational-20261208-v3-summary.csv": "2b441eefec977749ede7271dac47762d0a8b7eb5904e2d1de06b9868bbed7472"
+      },
+      "distinct_fits": 153,
+      "training_rows": 42500,
+      "distinct_episodes": 41000,
+      "trial_rows": 954,
+      "champion": {
+        "name": "dqn_waypoint_preference",
+        "configuration": {
+          "algorithm": "dqn",
+          "reward": {
+            "delivery_reward": 100.0,
+            "time_cost": 0.5,
+            "energy_cost": 0.05,
+            "blocked_cost": 1.0,
+            "failure_cost": 100.0
+          },
+          "hyperparameters": {
+            "gamma": 0.98,
+            "epsilon_min": 0.05,
+            "decay_fraction": 0.8
+          }
+        },
+        "episodes": 250,
+        "curriculum": true,
+        "guidance": 0.5,
+        "coordinated": false,
+        "reserve": 0
+      },
+      "passed": 48,
+      "trials": 48,
+      "variants": 33
+    },
+    "v4": {
+      "archive": "raw/v4.zip",
+      "archive_sha256": "1ecb60b7fd0e43f5cf23485a85e9bd33c6b2e31141df991898a10c03c269ea33",
+      "contents_sha256": {
+        "bmds2114-operational-20261208-v4-manifest.json": "3d9671ef7b557cc38e91027f995fd83c3d0221c3d0e52d93bf10813d4c43651c",
+        "bmds2114-operational-20261208-v4-runs.csv": "503475366aad69f124405796eb15a1ddb0e2037eb3b85e3ea19b010d464c2808",
+        "bmds2114-operational-20261208-v4-training.csv": "e4f86d69c3ddb72ecd79b36333f98ad405a7e55b72528a8255fd29248172e475",
+        "bmds2114-operational-20261208-v4-trials.csv": "25e28d1e77ebae6333ea7d664a2ed5bceda735e6219480e1809baf911c5ac582",
+        "bmds2114-operational-20261208-v4-summary.csv": "dc7f20f129803d525c19f1a38f043eeb1d40a983f8e620ef3a089bca1484e6f3"
+      },
+      "distinct_fits": 137,
+      "training_rows": 46200,
+      "distinct_episodes": 44400,
+      "trial_rows": 1236,
+      "champion": {
+        "name": "dqn_waypoint_preference",
+        "configuration": {
+          "algorithm": "dqn",
+          "reward": {
+            "delivery_reward": 100.0,
+            "time_cost": 0.5,
+            "energy_cost": 0.05,
+            "blocked_cost": 1.0,
+            "failure_cost": 100.0
+          },
+          "hyperparameters": {
+            "gamma": 0.98,
+            "epsilon_min": 0.05,
+            "decay_fraction": 0.8
+          }
+        },
+        "episodes": 300,
+        "curriculum": true,
+        "guidance": 0.5,
+        "coordinated": false,
+        "reserve": 0
+      },
+      "passed": 48,
+      "trials": 48,
+      "variants": 31
+    },
+    "v5": {
+      "archive": "raw/v5.zip",
+      "archive_sha256": "8c9af1d1cf72850bb87e257c5e43e2d144927c55e17286b5b02ad1590d0aa2d8",
+      "contents_sha256": {
+        "bmds2114-operational-20261208-v5-manifest.json": "ce96c01c5de333faca7748cf4618bedb63273893a8e63e2dc1fb298dfaaad6ec",
+        "bmds2114-operational-20261208-v5-runs.csv": "a3e14a7ce02792077dc0cdd42736327d20d7721df001ce1371e5d5257104fdc7",
+        "bmds2114-operational-20261208-v5-training.csv": "2db45e7de3f6f05ff586ebec61da65e1a3dadeae06a6c7883acc4b4b8efb7add",
+        "bmds2114-operational-20261208-v5-trials.csv": "fa367eaf72f86851c748440638a4a393ca67beafb9194fb197b7b5bbb2fd5b8c",
+        "bmds2114-operational-20261208-v5-summary.csv": "f0667e2155ddeda5125b5d81ffd44c0726aa5e859128707e562ef9bbf7d1e4f8"
+      },
+      "distinct_fits": 145,
+      "training_rows": 49280,
+      "distinct_episodes": 47360,
+      "trial_rows": 1812,
+      "champion": {
+        "name": "dqn_waypoint_preference",
+        "configuration": {
+          "algorithm": "dqn",
+          "reward": {
+            "delivery_reward": 100.0,
+            "time_cost": 0.5,
+            "energy_cost": 0.05,
+            "blocked_cost": 1.0,
+            "failure_cost": 100.0
+          },
+          "hyperparameters": {
+            "gamma": 0.98,
+            "epsilon_min": 0.05,
+            "decay_fraction": 0.8
+          }
+        },
+        "episodes": 320,
+        "curriculum": true,
+        "guidance": 0.5,
+        "coordinated": false,
+        "reserve": 0
+      },
+      "passed": 96,
+      "trials": 96,
+      "variants": 32
+    },
+    "v6": {
+      "archive": "raw/v6.zip",
+      "archive_sha256": "e934d31e7b29387c79660978d24e2ed4253a96c62ede3c6dad9301150cbdd78d",
+      "contents_sha256": {
+        "bmds2114-operational-20261208-v6-manifest.json": "46faf7ff4e418e4de6f5d1e2043b714cac35305c5bad3fe034cfc75cf3f66a77",
+        "bmds2114-operational-20261208-v6-runs.csv": "4e8bd9006424a7b11139985d2e403cfaf5d9eb5f9f3abc8c8e0454eae70e0033",
+        "bmds2114-operational-20261208-v6-training.csv": "7f554ccb2322816792d62b86ce95fbabd4dfe8de2a34205c7604becc16bb6a64",
+        "bmds2114-operational-20261208-v6-trials.csv": "364ee49c75199eccdc241182053f2d19bb5d7659045381444be81935c5b6d1cc",
+        "bmds2114-operational-20261208-v6-summary.csv": "fb7740d51c1c114e59ca67cb253c7a142a6e29a557f121ad679652989eda3e5c"
+      },
+      "distinct_fits": 156,
+      "training_rows": 25440,
+      "distinct_episodes": 24960,
+      "trial_rows": 1272,
+      "champion": {
+        "name": "learned_scores_with_joint_reservations",
+        "configuration": {
+          "algorithm": "ppo",
+          "reward": {
+            "delivery_reward": 50.0,
+            "time_cost": 0.5,
+            "energy_cost": 0.05,
+            "blocked_cost": 1.0,
+            "failure_cost": 100.0
+          },
+          "hyperparameters": {
+            "actor_learning_rate": 0.004,
+            "critic_learning_rate": 0.005,
+            "gamma": 0.98,
+            "gae_lambda": 0.95,
+            "clip_ratio": 0.2,
+            "epochs": 3,
+            "rollout_episodes": 10
+          }
+        },
+        "episodes": 160,
+        "curriculum": true,
+        "guidance": 0,
+        "coordinated": true,
+        "reserve": 0
+      },
+      "passed": 64,
+      "trials": 64,
+      "variants": 33
+    },
+    "v7": {
+      "archive": "raw/v7.zip",
+      "archive_sha256": "662deac83d01cc6a3a3f9ca841052ba6115e24c53ce1d1c81ba151b27a6923b5",
+      "contents_sha256": {
+        "bmds2114-operational-20261208-v7-manifest.json": "91582573bf14e9ed373a594ffe7d45238c31d7dc05a432bc22b9fc6d044dcede",
+        "bmds2114-operational-20261208-v7-runs.csv": "d533bee55e7e09ee04c072ac9cad79f9b5463c003e12502f303f7d73ba6704a7",
+        "bmds2114-operational-20261208-v7-training.csv": "4e487732d6f0aad828e75b78e3b39d4f90511a8a6dbd4c4f0e97033469c00207",
+        "bmds2114-operational-20261208-v7-trials.csv": "fb72e3ba5ae9d356b9ed482aa6d74a0b3c2e39ad84591e0d48cc26d090125b9f",
+        "bmds2114-operational-20261208-v7-summary.csv": "3161b106e20c7cc1bb8c00d0c1b4b65d4605296d2633392b1929679e9b222d39"
+      },
+      "distinct_fits": 159,
+      "training_rows": 15264,
+      "distinct_episodes": 15264,
+      "trial_rows": 888,
+      "champion": {
+        "name": "learned_scores_with_joint_reservations",
+        "configuration": {
+          "algorithm": "ppo",
+          "reward": {
+            "delivery_reward": 50.0,
+            "time_cost": 0.2,
+            "energy_cost": 0.2,
+            "blocked_cost": 0.0,
+            "failure_cost": 50.0
+          },
+          "hyperparameters": {
+            "actor_learning_rate": 0.002,
+            "critic_learning_rate": 0.005,
+            "gamma": 0.98,
+            "gae_lambda": 0.95,
+            "clip_ratio": 0.2,
+            "epochs": 3,
+            "rollout_episodes": 10
+          }
+        },
+        "episodes": 96,
+        "curriculum": false,
+        "guidance": 0,
+        "coordinated": true,
+        "reserve": 2
+      },
+      "passed": 32,
+      "trials": 32,
+      "variants": 33
+    }
+  },
+  "figure_sha256": "da623a46afbceea30eede2917598378fd3c23055ca643f1ad83e2b80cc3730fd",
+  "supplemental_rule_controls": {
+    "path": "rule-controls.csv",
+    "sha256": "43c2e5886394252a20e9045bc986865741b2740f0fdc9446a4be07217d6b91b5"
+  }
+}

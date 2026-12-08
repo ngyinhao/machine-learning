@@ -4,7 +4,7 @@ A research project on how reinforcement learning helps warehouse robots fulfill 
 
 ## Documentation
 
-- **Research report** — [archived December 2026 Markdown report](report/Warehouse_RL_Lab_Report.md), [study evidence registry](report/evidence/README.md), and [previous Word export](report/Warehouse_RL_Lab_Report_Pandoc.docx).
+- **Research report** — [BMDS2114 Markdown report](report/Warehouse_RL_Lab_Report.md), [study evidence registry](report/evidence/README.md), and [previous Word export](report/Warehouse_RL_Lab_Report_Pandoc.docx).
 - **Product and dashboard** — [product brief](PRODUCT.md) and [dashboard design](DESIGN.md).
 - **Research and experiments** — [research-record status](research/README.md), [project ideas](research/Reinforcement_Learning_Project_Ideas.md), [warehouse environment and experiment plan](research/Warehouse_Environment_Design.md), [reward-design research](research/Warehouse_Reward_Design_Research.md), [algorithm comparison](research/Warehouse_Algorithm_Comparison.md), and [learner tuning record](research/Warehouse_Algorithm_Comparison.md#learner-tuning-record).
 - **Warehouse expansion** — [project foundation](research/Warehouse_RL_Foundation.md), [environment and training roadmap](research/Warehouse_Environment_Roadmap.md), and [phase implementation, results and review checks](research/Warehouse_Phase_Log.md).
@@ -12,7 +12,7 @@ A research project on how reinforcement learning helps warehouse robots fulfill 
 
 ## Evidence and report lifecycle
 
-The December 2026 report and its evidence folders are an **archived pilot study**. They explain and preserve the results for the simulator releases recorded in their provenance notes. They do not prove the behavior of a later dashboard, a later simulator configuration, or a future rerun.
+The December 8, 2026 BMDS2114 report uses the [adaptive operational study](report/evidence/2026-12-08-bmds2114-operational/manifest.json). The December 1–4 records and previous Word export preserve the earlier pilot under the simulator versions recorded in their provenance notes.
 
 For a new report:
 
