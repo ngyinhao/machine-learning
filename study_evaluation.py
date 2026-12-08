@@ -2,7 +2,7 @@ from itertools import product
 from random import Random
 
 from fleet import FLEET_CASES, FleetRun
-from fulfillment import CASES as SHIFT_CASES, SHIFT_TICKS, FulfillmentRun, FulfillmentWarehouse
+from fulfillment import CASES as SHIFT_CASES, CHECKPOINT_RELEASE_OFFSETS, SHIFT_TICKS, FulfillmentRun, shift_passed
 from warehouse import ENERGY_SCALE, HELD_OUT_LAYOUT, HORIZON, ORIGINAL_LAYOUT, PICK_BAYS, SCRIPT_RELEASE_TICKS, TrainingRun
 
 
@@ -10,25 +10,14 @@ PHASES = dict(zip(
     (f"v{index}" for index in range(8)),
     (*TrainingRun.environments, FleetRun.environment, FulfillmentRun.environment),
 ))
-STUDY_PANELS = ("development", "initial", "replication")
-
-
-class HeldOutShift(FulfillmentWarehouse):
-    release_offset = -3
-
-    def __init__(self, workload, first_item):
-        super().__init__(workload, first_item)
-        self.schedule = tuple((tick + self.release_offset if tick else 0, item) for tick, item in self.schedule)
-
-
-class ReplicationShift(HeldOutShift):
-    release_offset = 1
+STUDY_PANELS = ("development", "initial", "replication", "charging-development", "charging-validation",
+                "shift-development")
 
 
 def evaluation_panel(phase, split, replication=False):
     held_out = split == "confirmation"
     if phase == "v7":
-        offset = (ReplicationShift if replication else HeldOutShift).release_offset if held_out else 0
+        offset = (1 if replication else -3) if held_out else 0
         return [{"shift": case, "release_offset_after_tick_zero": offset} for case in SHIFT_CASES]
     if phase == "v6":
         return [{"fleet": case} for case in FLEET_CASES if (case[1] != case[2]) == held_out]
@@ -47,17 +36,10 @@ def evaluation_panel(phase, split, replication=False):
 
 
 def frozen_result(phase, run, case, seed):
-    source = Random(seed)
     if phase == "v7":
-        world_type = {0: FulfillmentWarehouse, HeldOutShift.release_offset: HeldOutShift,
-                      ReplicationShift.release_offset: ReplicationShift}
-        previous_type = run.warehouse_type
-        run.warehouse_type = world_type[case["release_offset_after_tick_zero"]]
-        try:
-            result, frames = run._episode(tuple(case["shift"]), learn=False, trace=True, random_source=source)
-        finally:
-            run.warehouse_type = previous_type
+        result, frames = run.frozen_shift(tuple(case["shift"]), case["release_offset_after_tick_zero"], seed, trace=True)
         return {**result, "orders": frames[-1]["shift"]["orders"]}
+    source = Random(seed)
     if phase == "v6":
         result, frames = run._episode(tuple(case["fleet"]), learn=False, trace=True, random_source=source)
         return {**result, "depletions": sum(robot["outcome"] == "depleted" for robot in frames[-1]["fleet"])}
@@ -78,7 +60,7 @@ def score_trial(phase, result):
     denials = result.get("primary_denials", result.get("first_denials", 0)) + result.get(
         "scripted_denials", result.get("second_denials", 0)
     )
-    passed = (orders >= 4 if phase == "v7" else completed) and not (depletions or blocked or stalls)
+    passed = shift_passed(result) if phase == "v7" else completed and not (depletions or blocked or stalls)
     if phase == "v7":
         cost = result.get("mean_cycle_ticks") or SHIFT_TICKS
     else:
@@ -91,12 +73,34 @@ def evaluate_study_policy(environment, run, training_seed, panel):
     if panel not in STUDY_PANELS:
         raise ValueError("Choose a study evaluation panel.")
     phase = next(phase for phase, name in PHASES.items() if name == environment)
-    split = "development" if panel == "development" else "confirmation"
+    if panel in ("charging-development", "charging-validation"):
+        if phase != "v2":
+            raise ValueError("The additional charging validation cases are available in V2.")
+        charges = {"full": (43, 48), "low": (13, 18)} if panel == "charging-development" else {
+            "full": (41, 49), "low": (11, 17),
+        }
+        scenarios = [
+            {**case, "charge_override": charge}
+            for case in evaluation_panel(phase, "development")
+            for charge in charges[case["battery_case"]]
+        ]
+    elif panel == "shift-development":
+        if phase != "v7":
+            raise ValueError("The shifted development schedules are available in V7.")
+        scenarios = [{"shift": case, "release_offset_after_tick_zero": offset}
+                     for offset in CHECKPOINT_RELEASE_OFFSETS for case in SHIFT_CASES]
+    else:
+        split = "development" if panel == "development" else "confirmation"
+        scenarios = evaluation_panel(phase, split, panel == "replication")
     trials = []
-    for index, scenario in enumerate(evaluation_panel(phase, split, panel == "replication")):
-        evaluation_seed = 8201 + index + training_seed * 101
+    for index, scenario in enumerate(scenarios):
+        case_index = index % len(SHIFT_CASES) if panel == "shift-development" else index
+        evaluation_seed = 8201 + case_index + training_seed * 101
         result = frozen_result(phase, run, scenario, evaluation_seed)
         trials.append(dict(case=index, evaluation_seed=evaluation_seed, scenario=scenario,
                            result=result, **score_trial(phase, result)))
-    return {"phase": phase, "panel": panel, "training_seed": training_seed,
-            "trials": trials, "passes": sum(trial["passed"] for trial in trials)}
+    evaluation = {"phase": phase, "panel": panel, "training_seed": training_seed,
+                  "trials": trials, "passes": sum(trial["passed"] for trial in trials)}
+    if phase == "v7" and run.selected_episode is not None:
+        evaluation["checkpoint_episode"] = run.selected_episode
+    return evaluation

@@ -12,10 +12,13 @@ from fleet import (
     FLEET_CASES, FLEET_CHARGERS, FLEET_Q_LEARNING_DEFAULTS, FLEET_STANDARD_CASES,
     FleetRun, fleet_reference,
 )
-from fulfillment import CASES as SHIFT_CASES, CELLS as SHIFT_CELLS, QUEUE_BAYS, SHIFT_TICKS, FulfillmentRun, fulfillment_reference
+from fulfillment import (
+    CASES as SHIFT_CASES, CELLS as SHIFT_CELLS, QUEUE_BAYS, SARSA_MAX_UPDATE_STEPS, SHIFT_TICKS,
+    FulfillmentRun, fulfillment_reference,
+)
 from study_evaluation import evaluate_study_policy
 from warehouse import (
-    AGENTS, BATTERY_CAPACITY, BATTERY_STARTS, CHARGER, DOCK, ENERGY_SCALE, EXPLORATION_DEFAULTS,
+    AGENTS, BATTERY_CAPACITY, BATTERY_PROTOCOLS, BATTERY_STARTS, CHARGER, CHARGE_BUCKET_MAX, DOCK, ENERGY_SCALE, EXPLORATION_DEFAULTS,
     FLOOR_PLANS, HELD_OUT_LAYOUT, HORIZON, LAYOUT, PACKING_STATION, PICK_BAYS, REPLENISHMENT_ROUTE,
     REPLENISHMENT_STEP, START, TABULAR_DEFAULTS, TrainingRun, demo_route, shared_aisle_previews,
 )
@@ -38,6 +41,7 @@ INTEGER_HYPERPARAMETERS = ("epochs", "rollout_episodes")
 FLEET_PPO_DEFAULTS = asdict(FleetPPOSettings())
 MIN_REWARD_WEIGHT = 0
 MAX_REWARD_WEIGHT = 1000
+MAX_EPISODES = 12000
 
 
 def training_hyperparameters():
@@ -73,6 +77,9 @@ def warehouse_payload():
         "pick_bays": PICK_BAYS, "stocked_racks_demo": demo_route(order="CARTON"),
         "charger": CHARGER, "battery_capacity": BATTERY_CAPACITY / ENERGY_SCALE,
         "battery_starts": {case: charge / ENERGY_SCALE for case, charge in BATTERY_STARTS.items()},
+        "charge_bucket_max": CHARGE_BUCKET_MAX,
+        "max_episodes": MAX_EPISODES,
+        "sarsa_max_update_steps": SARSA_MAX_UPDATE_STEPS,
         "charging_demos": {case: demo_route(order="CARTON", battery_case=case) for case in BATTERY_STARTS},
         "packing_station": PACKING_STATION,
         "packing_demos": {
@@ -130,8 +137,8 @@ def training_config(payload):
     environment = payload.get("environment", "navigation")
     if not isinstance(environment, str):
         raise ValueError("Choose a supported warehouse environment.")
-    if type(episodes) is not int or not 25 <= episodes <= 3000:
-        raise ValueError("Enter an episode count from 25 to 3,000.")
+    if type(episodes) is not int or not 25 <= episodes <= MAX_EPISODES:
+        raise ValueError(f"Enter an episode count from 25 to {MAX_EPISODES:,}.")
     if type(seed) is not int or not 0 <= seed <= 2**32 - 1:
         raise ValueError("Enter a seed from 0 to 4,294,967,295.")
     if not isinstance(algorithm, str) or algorithm not in AGENTS:
@@ -156,13 +163,57 @@ def training_config(payload):
     }
     if environment in battery_protocol_environments:
         battery_protocol = payload.get("battery_protocol", "full")
-        if battery_protocol not in ("full", "low"):
-            raise ValueError("Choose the full-charge standard run or the low-charge trial.")
+        protocols = BATTERY_STARTS if environment == FleetRun.environment else BATTERY_PROTOCOLS
+        if not isinstance(battery_protocol, str) or battery_protocol not in protocols:
+            raise ValueError("Choose a starting-charge protocol supported by this environment.")
         config["battery_protocol"] = battery_protocol
     elif "battery_protocol" in payload:
         raise ValueError("Starting-charge protocols are unavailable in this environment.")
+    if "charge_bucket" in payload:
+        if environment not in battery_protocol_environments or environment == FleetRun.environment or algorithm == "dqn":
+            raise ValueError("Charge bands require a battery-enabled single-robot learner that uses a table.")
+        value = payload["charge_bucket"]
+        if type(value) is not int or not 0 <= value <= CHARGE_BUCKET_MAX:
+            raise ValueError(f"Use a whole number from 0 to {CHARGE_BUCKET_MAX} for battery charge bands.")
+        if value:
+            config["charge_bucket"] = value
     if environment == "multiple_layouts" or "layout_training" in payload:
         config["layout_training"] = payload.get("layout_training", "original")
+    for flag in ("local_peer_state", "individual_rewards"):
+        if flag in payload:
+            value = payload[flag]
+            if environment != FulfillmentRun.environment or algorithm not in TABULAR_DEFAULTS or type(value) is not bool:
+                raise ValueError(f"{flag} is available for V7 Q-learning and SARSA as a true or false setting.")
+            if value:
+                config[flag] = True
+    if "varied_shift_charge" in payload:
+        value = payload["varied_shift_charge"]
+        if environment != FulfillmentRun.environment or type(value) is not bool:
+            raise ValueError("Varied shift charges are available in V7 as a true or false setting.")
+        if value:
+            config["varied_shift_charge"] = True
+    if "sarsa_update_steps" in payload:
+        value = payload["sarsa_update_steps"]
+        if environment != FulfillmentRun.environment or algorithm != "sarsa":
+            raise ValueError("SARSA update steps are available in V7 for SARSA.")
+        if type(value) is not int or not 1 <= value <= SARSA_MAX_UPDATE_STEPS:
+            raise ValueError(f"Use 1 to {SARSA_MAX_UPDATE_STEPS} SARSA update steps.")
+        if value != 1:
+            config["sarsa_update_steps"] = value
+    if "factored_sarsa" in payload:
+        value = payload["factored_sarsa"]
+        if environment != FulfillmentRun.environment or algorithm != "sarsa" or type(value) is not bool:
+            raise ValueError("Factored action values are available in V7 for SARSA as a true or false setting.")
+        if value:
+            if config.get("sarsa_update_steps", 1) != 1:
+                raise ValueError("Factored SARSA uses one-step updates.")
+            config["factored_sarsa"] = True
+    if "select_v7_checkpoint" in payload:
+        value = payload["select_v7_checkpoint"]
+        if type(value) is not bool or (value and not config.get("factored_sarsa")):
+            raise ValueError("Development checkpoint selection requires factored SARSA.")
+        if value:
+            config["select_v7_checkpoint"] = True
     fleet = environment in (FleetRun.environment, FulfillmentRun.environment)
     schema_key = "fleet:ppo" if fleet and algorithm == "ppo" else algorithm
     for field in training_hyperparameters().get(schema_key, ()):

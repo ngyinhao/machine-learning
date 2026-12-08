@@ -29,6 +29,9 @@ IDLE_ENERGY = 2
 BATTERY_CAPACITY = 50 * ENERGY_SCALE
 CHARGE_RATE = ENERGY_SCALE
 BATTERY_STARTS = {"full": BATTERY_CAPACITY, "low": 12 * ENERGY_SCALE}
+BATTERY_PROTOCOLS = {"full": ("full",), "low": ("low",), "mixed": tuple(BATTERY_STARTS), "varied": tuple(BATTERY_STARTS)}
+VARIED_START_CHARGES = {"full": (40, 44, 46, 50), "low": (10, 12, 16, 20)}
+CHARGE_BUCKET_MAX = 25
 PICK_BAYS = {
     "CARTON": ("A", (2, 2)),
     "REFILL": ("B", (7, 8)),
@@ -210,7 +213,7 @@ class Warehouse:
             navigation += (self.charge,)
         return navigation
 
-    def policy_observation(self):
+    def policy_observation(self, charge_bucket=0):
         actions = FLOOR_ACTIONS[self.layout][self.position]
         pickup = self.floor.pick_bays[self.order][1] if self.order is not None else self.floor.dock
         features = (
@@ -226,7 +229,11 @@ class Warehouse:
             *(float(self.layout == layout) for layout in FLOOR_PLANS),
             *(float(action in actions) for action in range(len(ACTIONS))),
         )
-        return PolicyObservation(features, actions, (self.layout, self.position, *self.state[2:]))
+        state = self.state
+        if charge_bucket and self.charge is not None:
+            charge_index = 6 if self.packing else 5
+            state = (*state[:charge_index], self.charge // charge_bucket, *state[charge_index + 1:])
+        return PolicyObservation(features, actions, (self.layout, self.position, *state[2:]))
 
     def layout_observation(self):
         waypoints = []
@@ -408,8 +415,8 @@ class SharedWarehouse(Warehouse):
         primary_target = move_target(self.position, action) if can_move else self.position
         return resolve_aisle_moves(self.position, self.scripted_robot, primary_target, scripted_target)
 
-    def policy_observation(self):
-        observation = super().policy_observation()
+    def policy_observation(self, charge_bucket=0):
+        observation = super().policy_observation(charge_bucket)
         features = (
             *observation.features,
             *(coordinate / 9 for coordinate in self.scripted_robot),
@@ -582,7 +589,7 @@ class TrainingRun:
     def __init__(self, *, episodes, seed, algorithm, round_trip=None,
                  environment="navigation", warm_start=False, alpha=None, gamma=None, epsilon_min=None,
                  decay_fraction=None, initial_q=None, packing_practice=False, layout_training="original",
-                 battery_protocol="full", reward_weights=None, _legacy_policy=False):
+                 battery_protocol="full", charge_bucket=0, reward_weights=None, _legacy_policy=False):
         if environment not in self.environments:
             raise ValueError("Choose a supported warehouse environment.")
         if not isinstance(algorithm, str) or algorithm not in AGENTS:
@@ -600,10 +607,14 @@ class TrainingRun:
         if packing_practice and environment != "pack_and_stage":
             raise ValueError("Packing practice applies to the Pack and stage environment.")
         battery_enabled = (self.packing or environment == "charging_dock") and not packing_practice
-        if not isinstance(battery_protocol, str) or battery_protocol not in BATTERY_STARTS:
+        if not isinstance(battery_protocol, str) or battery_protocol not in BATTERY_PROTOCOLS:
             raise ValueError("Choose a supported starting-charge protocol.")
         if not battery_enabled and battery_protocol != "full":
             raise ValueError("Low-charge trials require a battery-enabled environment.")
+        if type(charge_bucket) is not int or not 0 <= charge_bucket <= CHARGE_BUCKET_MAX:
+            raise ValueError(f"Use a whole number from 0 to {CHARGE_BUCKET_MAX} for battery charge bands.")
+        if charge_bucket and (not battery_enabled or algorithm == "dqn"):
+            raise ValueError("Charge bands require a battery-enabled learner that uses a table.")
         if warm_start is not False:
             raise ValueError("Training starts from scratch.")
         self.total = episodes
@@ -615,7 +626,9 @@ class TrainingRun:
         self.random = Random(seed)
         self.order_choices = tuple(PICK_BAYS) if environment != "navigation" else (None,)
         self.orders = Random(seed ^ 0xA11D)
-        self.battery_choices = (battery_protocol,) if battery_enabled else (None,)
+        self.battery_choices = BATTERY_PROTOCOLS[battery_protocol] if battery_enabled else (None,)
+        self.varied_charge = battery_protocol == "varied"
+        self.charge_bucket = charge_bucket * ENERGY_SCALE
         self.batteries = Random(seed ^ 0xBA77)
         self.layouts = Random(seed ^ 0xF100)
         self.releases = Random(seed ^ 0xA152)
@@ -652,7 +665,7 @@ class TrainingRun:
 
     def _observation(self, environment):
         if not self.legacy_policy:
-            return environment.policy_observation()
+            return environment.policy_observation(self.charge_bucket)
         if self.uses_layout_observation:
             return environment.layout_observation()
         state = environment.state
@@ -740,6 +753,9 @@ class TrainingRun:
             layout = self.layouts.choice(self.training_layouts)
             release_tick = self.releases.choice(self.release_choices)
             environment = self._warehouse(order, battery_case, layout, release_tick)
+            if self.varied_charge:
+                charge = self.batteries.choice(VARIED_START_CHARGES[battery_case])
+                environment.charge = environment.initial_charge = charge * ENERGY_SCALE
             result, frames = self._episode(environment, self.random, epsilon, True, index == count - 1, episode)
             result.update(episode=episode, epsilon=round(epsilon, 3) if epsilon is not None else None)
             self.history.append(result)

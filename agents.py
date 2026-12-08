@@ -155,6 +155,72 @@ class TabularTD(Agent):
         current[action] += self.alpha * (target - current[action])
 
 
+class MultiStepSARSA(TabularTD):
+    def __init__(self, actions, gamma, alpha, initial_q, update_steps):
+        super().__init__(actions, gamma, True, alpha, initial_q, None)
+        self.update_steps = update_steps
+        self.transitions = deque()
+        self.discounts = tuple(gamma ** index for index in range(update_steps + 1))
+
+    def observe(self, state, action, reward, next_state, next_action):
+        self.transitions.append((state, action, reward))
+        if len(self.transitions) == self.update_steps:
+            target = 0.0 if next_state is None else (
+                self.discounts[self.update_steps] * self.values_for_update(next_state)[next_action]
+            )
+            self._update_oldest(target)
+
+    def finish_episode(self, reward):
+        while self.transitions:
+            self._update_oldest(0.0)
+
+    def _update_oldest(self, target):
+        target += sum(discount * transition[2] for discount, transition in zip(self.discounts, self.transitions))
+        state, action, _ = self.transitions.popleft()
+        current = self.values_for_update(state)
+        current[action] += self.alpha * (target - current[action])
+
+
+class FactoredFleetSARSA(TabularTD):
+    update_weights = (0.35, 0.55, 0.25, 0.20)
+    weight_sum = sum(update_weights)
+
+    def __init__(self, actions, gamma, alpha, initial_q):
+        super().__init__(actions, gamma, True, alpha, initial_q, None)
+        self.zero_values = (0.0,) * actions
+        self.visits = defaultdict(int)
+
+    @staticmethod
+    def component_keys(state):
+        position, peer, target, carrying, packed, battery = state.key
+        base = position, target, carrying, packed
+        return (("base", *base), ("charge", *base, battery), ("peer", *base, peer), ("joint", *state.key))
+
+    def values_for(self, keys, update=False):
+        starts = (self.initial, self.zero_values, self.zero_values, self.zero_values)
+        if update:
+            return tuple(self.values.setdefault(key, list(initial)) for key, initial in zip(keys, starts))
+        return tuple(self.values.get(key, initial) for key, initial in zip(keys, starts))
+
+    def select(self, state, epsilon, random_source, learn):
+        if learn and epsilon and random_source.random() < epsilon:
+            return random_source.choice(state.actions)
+        values = self.values_for(self.component_keys(state))
+        return greedy([sum(parts) for parts in zip(*values)], random_source, state.actions)
+
+    def observe(self, state, action, reward, next_state, next_action):
+        if next_state is not None:
+            successor = self.values_for(self.component_keys(next_state))
+            reward += self.gamma * sum(values[next_action] for values in successor)
+        components = self.values_for(self.component_keys(state), update=True)
+        delta = reward - sum(values[action] for values in components)
+        visit = state.key, action
+        self.visits[visit] += 1
+        factor = max(0.25, (1 + self.visits[visit] / 80) ** -0.6)
+        for values, weight in zip(components, self.update_weights):
+            values[action] += self.alpha * weight * factor * delta / self.weight_sum
+
+
 def activate(value):
     return value if value > 0 else 0.01 * value
 

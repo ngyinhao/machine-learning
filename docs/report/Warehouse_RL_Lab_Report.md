@@ -8,9 +8,9 @@ date: "8 December 2026"
 
 # Abstract / Executive Summary
 
-Warehouse robots must deliver the right item, complete the required services, and manage charge and shared resources as orders arrive. The current study compares Q-learning, SARSA, DQN, and PPO trained from scratch on V0–V7. The local runner and website use the same training engine and frozen evaluation cases. Q-learning and SARSA passed all four V0 confirmation trials. In V1, Q-learning and PPO each passed all eight trials in different rounds. A wider follow-up with one-time service rewards reached two of eight V2 passes with PPO. Neither the pickup and packing reward screen nor the wider follow-up produced an all-check configuration for V2–V7. Dispatch remains the V7 operational reference for the tested shifts. Facility performance requires validation with measured warehouse data.
+Warehouse robots must deliver the right item, complete the required services, and manage charge and shared resources as orders arrive. The study compares Q-learning, SARSA, DQN, and PPO trained from scratch on V0–V7. The local runner and website share the training engine and frozen evaluation cases. Q-learning and SARSA passed all four V0 confirmation trials. In V1, Q-learning and PPO each passed all eight trials in different rounds. In V2, SARSA with varied training charge and 4-unit charge bands passed 16/16 varied-charge trials and 8/8 original replication trials. In V7, factored SARSA with development checkpoint selection passed 16/16 trials across two reserved panels. It staged four orders in every 80-tick shift without battery depletion or stalls. V3–V6 still require all-check confirmation. Dispatch remains the V7 operational reference, and facility performance requires measured warehouse data.
 
-> **Configuration status.** Site version 27 introduced scratch-only training. Version 28 adds optional pickup and packing weights, study settings import, and matching frozen tests on the website. V0 ends at the dock. V2–V7 use 50-unit batteries, with full-charge defaults and an explicit 12-unit trial in V2–V6. [Scratch-only study](#scratch-study).
+> **Configuration status.** Site version 31 supports the scratch-only V2 and V7 reproduction files, including varied training charge, individual event rewards, and V7 factored SARSA checkpoint selection. V0 ends at the dock. V2–V7 use 50-unit batteries, with full-charge defaults and an explicit 12-unit trial in V2–V6. [Scratch-only study](#scratch-study).
 
 # 1. Introduction and Problem Statement
 
@@ -34,7 +34,7 @@ Warehouse operations needs to know whether orders finish correctly and which con
 
 ## 1.3 Scope and outputs
 
-This applied reinforcement learning study records the pre-alignment V0–V7 configurations described in [Section 3.1](#simulation-environment). The current dashboard implements the foundation-aligned one-way V0 mission and 50-unit V2–V7 battery design, which require a new matched experiment set. The report explains the historical learner choices and evaluation procedure. [Appendices A–C](#study-appendices) contain the preserved run settings, measurement definitions, and case-level evidence.
+This applied reinforcement learning study evaluates one-way V0 and 50-unit batteries in V2–V7 using the scratch-only protocol. It preserves the earlier guided runs as historical evidence for their own settings and releases. [Section 3.1](#simulation-environment) describes the floors and reference missions. [Appendices A–C](#study-appendices) contain preserved run settings, measurement definitions, and case-level evidence.
 
 # 2. Background and Related Work
 
@@ -49,13 +49,14 @@ Wurman, D’Andrea, and Mountz (2008) describe warehouse automation in which aut
 | Approach | What it estimates or chooses | Why it fits a phase | Main question left for evaluation |
 | ---- | --------- | --------- | -------- |
 | Tabular Q-learning | An action value for each encoded state and legal action. | The initial floor is fixed and the workflow state is discrete. | Can the table learn the extra charge and service decisions from the available interactions? |
+| SARSA | Action values updated using the next action chosen by the current exploratory policy. | The charging and fleet tasks use discrete service states, and shared components can reuse experience across charge and peer conditions. | Can a scratch-trained policy complete the workflow consistently on reserved charge and arrival cases? |
 | Deep Q-network (DQN) | A vector of action values produced by a shared function of the input features. | Geometry and service progress can share a representation across layouts. | Do features and varied training experience carry over to another floor and to moving peers? |
 | Local proximal policy optimization (PPO) | A probability distribution over each robot's legal actions, using a local value estimate during training. | Two robots can sample alternatives when their preferred moves conflict. | Does sampling improve coordination, and does learned movement improve recurring-order operations? |
 | Route or dispatch reference | A feasible route or a deterministic operating policy using modeled constraints. | Provides the reference for feasibility, time, or shift throughput. | How much of the gap occurs in routing, service, traffic, or the release schedule? |
 
 Watkins and Dayan (1992) describe Q-learning as incremental learning of state-action values. The update uses the observed reward and the highest estimated next-state action value. A discrete table lets us hold the learner constant while adding pickup, charge, and packing. A separate table entry for a new encoded state limits reuse of experience across different layouts.
 
-Mnih et al. (2015) demonstrate learning action values with a neural network from a shared input representation. The project's DQN uses warehouse features, including layout-derived observations, so similar structures across floors can call on the same fitted network. The local implementation also uses guided exploration and progress shaping in the tested layout tasks. We interpret the observed comparison as a comparison of these configured learning systems.
+Mnih et al. (2015) demonstrate learning action values with a neural network from a shared input representation. The project's DQN uses warehouse observations so similar features across floors can call on the same fitted network. The historical layout comparison included guided exploration and progress shaping. The current scratch-only protocol excludes route guidance and route-derived reward terms.
 
 Schulman et al. (2017) describe PPO and its clipped policy optimization objective. Here, each robot acts from local observations and learns from a team reward using a local actor and critic. A frozen actor can sample from its probabilities or choose an action greedily. Holding the policy fixed and switching its action rule gives a direct test of execution behavior. A comparison with a centralized critic would answer a separate training question.
 
@@ -166,6 +167,10 @@ The same order governs all eight phases. Steps 4–6 are conditional on the prio
 
 Tabular policies use a discrete state key with the relevant position and workflow fields. The state expands with item, tote and pickup status, charge, or packing progress where those decisions apply. The DQN packages use shared numerical observations that represent geometry, action affordances, and service progress. In fleet phases, observation and action selection are local to each robot. The simulator retains global state for resolving inventory, services, and conflicts. Action masks reflect legal moves; the movement resolver handles conflicts that depend on both robots' requests.
 
+The charging follow-up groups measured battery levels using `floor(charge / band width)` for table-based learners. A zero width keeps the exact reading. The training protocol can alternate between 12 and 50 units or draw, with equal probability, from the low-charge group {10, 12, 16, 20} and high-charge group {40, 44, 46, 50}, then draw uniformly within that group. The V7 tabular follow-up tests a state that records the other robot's position only when it occupies an adjacent legal destination. It also tests assigning each AMR's learning reward from its own events. The dashboard still reports the summed shift return. These settings leave the simulator's movement, service, and battery rules intact.
+
+The V7 factored SARSA variant computes each action value as the sum of four learned tables. The base key uses position, assigned service destination, carrying status, and packing status. The next two tables add either the 5-unit battery band or the peer position to that key. The fourth table uses both. The learner applies the one-step SARSA error `reward + γ × next action value − current action value` to all four components with relative weights 0.35, 0.55, 0.25, and 0.20, normalized by their sum. The effective learning rate also multiplies by `max(0.25, (1 + visits / 80)^−0.6)`, where visits counts updates to the full state–action pair for that robot. All components start at zero in the reported fit. The shared components let observations at one charge or peer position update values usable in other contexts.
+
 | Reward component | V0–V5 defaults | V6 defaults | V7 defaults | Purpose |
 | --------- | ----: | ----: | ----: | -------------------- |
 | Valid completion credit | +100 | +50 | +50 | Give order completion a substantial positive signal. |
@@ -175,6 +180,9 @@ Tabular policies use a discrete state key with the relevant position and workflo
 | Failure or depletion cost | −100 | −100 | −50 | Penalize the configured failure condition. |
 | Correct pickup credit | 0 | 0 | 0 | Optional credit on the tick when the assigned item is first picked up, from V1 onward. |
 | Packing completion credit | 0 | 0 | 0 | Optional credit on the tick when the required service finishes, from V3 onward. |
+| Packing queue arrival credit | — | — | 0 | Optional credit once an order enters the V7 packing queue. |
+| Return-to-charger credit | — | — | 0 | Optional credit once an AMR returns after staging, freeing it for a new job in V7. |
+| Battery recharge credit | — | — | 0 | Optional credit per unit of charge actually added at a charger in V7. |
 
 The per-tick reward is the sum of applicable event credits and costs. Fleet training sums service credits across robots. If two robots pick up their assigned items on the same tick, the team receives twice the pickup weight. A correct pickup or finished packing job can earn its credit once per order. Waiting at the station and moving toward it do not earn service credit. The extra terms test whether credit for completed intermediate work helps learning when successful deliveries are rare. The original V0 example earns 100 and subtracts 2.80 for time and 0.70 for 14 energy units, giving 96.50 under the historical return leg. The original guided-DQN and V2 time-cost comparisons pertain to the pilot setup. [Controlled comparison design](#controlled-runs).
 
@@ -189,7 +197,7 @@ The per-tick reward is the sum of applicable event credits and costs. Fleet trai
 | Throughput | Staged orders × 100 ÷ elapsed shift ticks. | V7 |
 | Backlog and queue | Released minus staged at shift end, and total packing queue wait ticks per shift. | V7 |
 
-In the scratch-only study a trial is one fresh simulator execution of a frozen policy on a specified case and evaluation seed. Each configuration trains one independent policy per training seed. For V1–V7, two policies tested on four cases each give eight confirmation trials. A reported failure remains a failure even if the training return improved. Website and local evaluation use the same phase checks and derive each evaluation seed from the configured training seed and case index. The paired pilot trials used separate, recorded protocols. [Run provenance](#run-provenance).
+In the scratch-only study a trial is one fresh simulator execution of a frozen policy on a specified case and evaluation seed. Each configuration trains one independent policy per training seed. Two policies tested on four cases each give eight trials on a standard V1–V7 panel. The V2 varied-charge panel uses eight cases per seed, and the final V7 check uses two reserved panels of four cases each. A reported failure remains a failure even if the training return improved. Website and local evaluation use the same phase checks and derive each evaluation seed from the configured training seed and case index. The paired pilot trials used separate, recorded protocols. [Run provenance](#run-provenance).
 
 ## 4.6 How each learner uses a transition
 
@@ -205,7 +213,7 @@ In the scratch-only study a trial is one fresh simulator execution of a frozen p
 
 ## 5.1 Candidate models and justification
 
-Each row applies the same selection criteria. Define the new requirement, choose the lowest-complexity plausible learner, identify a reference under the same constraints, and state which outcome could justify a change.
+The scratch-only comparison shortlists Q-learning, SARSA, DQN, and PPO in every phase. The focused V2 and V7 follow-ups test whether the observed charging and coordination failures justify changing what SARSA learns from. The table records the historical pilot's starting candidates and their operational references.
 
 | Phase | Requirement and candidate decision | Reference and evidence for selection |
 | ------- | -------------------------- | ---------------------- |
@@ -416,9 +424,11 @@ Each workload uses two first-item cases, three trained policies, and four sample
 
 **Evidence.** [Appendix C.8 shows paired dispatch results by workload and first item](#evidence-v7).
 
+The scratch-only follow-up uses the same throughput target and passes all reserved cases with [factored SARSA and development checkpoint selection](#v7-passing-configuration).
+
 ## 6.3 Robustness, efficiency, and scalability
 
-The study tests different forms of robustness. V2 confirmation varies training randomness and keeps the task cases fixed. V4 varies the training floors and checks transfer to an evaluated layout that was absent from training. V5 varies when replenishment starts. V6 varies the item assignment and two battery settings. V7 varies the arrival schedule and first item. These tests establish which changes survive the recorded variation and identify where facility or larger-fleet evidence is still needed.
+The study tests different forms of robustness. The scratch-only V2 follow-up varies training randomness, held-out initial charge, and assigned SKU. V4 varies the training floors and checks transfer to an evaluated layout that was absent from training. V5 varies when replenishment starts. V6 varies the item assignment and two battery settings. The scratch-only V7 follow-up varies the arrival schedule and first item on two reserved panels. These tests establish which changes survive the recorded variation and identify where facility or larger-fleet evidence is still needed.
 
 Batched training and evaluation automate seed, case, and exposure controls and write per-trial outputs for inspection. Website replay retains the chronological behavior a summary count hides. Route ticks are environment time, and system performance is measured here by modeled moving, staging, and queue behavior. The study did not benchmark training wall-clock time, memory, inference latency, or fleets larger than two robots.
 
@@ -495,6 +505,49 @@ The selected configurations passed only higher-charge cases. The targeted diagno
 
 Site v29 reproduced the local seed 7603 confirmation counts by retraining the imported configuration from scratch and using its stored replication panel. V2 passed 2/4 and V3 passed 1/4. The browser smoke checks also validated exact V7 episode exports and frozen-trial JSON after reimporting and retraining. Site v29 uses source commit `b32703218bced4bbcb1b2c6a9b083bb7ef7eeb5b` and the same simulator fingerprint as the wider service-reward round.
 
+### V2 state and charge-exposure diagnostic
+
+The mixed-start screen held the service reward weights fixed while comparing charge band widths. The best development setting passed 8/8 on standard charges and then 5/8 on the original shifted-charge confirmation panel. The next round crossed eight band widths with four learner settings, using seeds 6907 and 6911 on development charges of 13, 18, 43, and 48 units. The winner passed 16/16 in development and ranked first on the operational tie rules. This focused follow-up uses Q-learning and SARSA. The earlier four-learner results remain the broader comparison.
+
+The selected SARSA configuration used 2,900 episodes, varied training charge, 4-unit charge bands, learning rate 0.25, discount 0.99, minimum exploration 0.05, decay fraction 0.8, and initial action values of zero. Completion earned +200 and pickup +30. Time, energy, blocked and failure costs used weights 0.20, 0.05, 1 and 75. The frozen policies trained on fresh seeds 7901 and 7907 delivered both SKU types from all four held-out charges (11, 17, 41, and 49 units) for **16/16** passes, averaging **20.38 ticks** and **17.48 energy units**. They also passed **8/8** on the original replication charges of 14 and 47 units. Default and reward-only SARSA passed 0/16. The tuned exact-charge controls with full and varied starts each passed 1/16. The matched varied-start comparison supports the benefit of grouping charge readings in this study.
+
+The fit and trial files are under `download.csv/bmds2114-varied-charge-20261208-v2-*`. The reproduction files for simulator `f2cd8acf8c78` include both evaluation panels for each seed. A repeat using the dashboard's ten-episode batches matched every trial record. The production v31 browser retrained seed 7901 and reproduced all eight trial records from the varied-charge panel. Select **Configure → Reproduce a study run**, paste the per-seed JSON, start training, and run **Study evaluation** on the imported panel.
+
+### V7 factored SARSA diagnostic
+
+The extended single-table SARSA fits sometimes reached four orders in development but fell short on confirmation. Recharge credit and multi-step updates alone did not yield a passing configuration. Factored action values address the repeated need to learn similar choices at different charge levels and peer positions. In the first development screen, factored SARSA with individual rewards and varied training starts passed all four standard cases on each of four training seeds (7187, 7193, 7207, and 7229).
+
+The first factored fit used one-step SARSA for 10,000 shifts, a learning rate of 0.30, a discount of 0.995, minimum exploration of 0.01, decay fraction of 0.50, and zero initial action values. Each training robot independently drew an initial charge from {22, 27, 32, 37, 42, 47, 50}, and both began confirmation shifts at 50 units. Delivery, pickup, queue arrival, packing, and return credits were 250, 35, 60, 80, and 120. Recharge earned 3 per unit added. Active time cost 1 per tick, energy cost 3 per unit, a denied move cost 12, and depletion cost 150.
+
+| Configuration | Replication passes | Orders staged across eight shifts |
+| --- | ---: | ---: |
+| Default SARSA | 0/8 | 0 |
+| Reward-only SARSA | 0/8 | 6 |
+| Tuned single-table SARSA, matched to the factored fit | 0/8 | 18 |
+| Factored SARSA | 6/8 | 32 |
+
+Seeds 8231 and 8243 each passed three of four held-out schedules. Both policies staged four orders in every 80-tick shift. The CARTON-first burst failed once due to two stalls and once due to one depletion. The first factored configuration also passed 6/8 on the initial confirmation panel. The matched single-table control used the same rewards, training charge exposure, peer state, and other learner settings. Its result supports the benefit of factoring the action values. Trial-level records and reproductions are in `download.csv/bmds2114-factored-sarsa-20261208-v7-*`.
+
+### V7 passing configuration
+
+The next round retained the factored learner and reward weights, allowed up to 12,000 shifts, and selected a policy checkpoint using development schedules. From episode 6,000 onward, every 250 episodes the learner evaluated its frozen policy on 12 development shifts. These crossed the four workload and first-SKU cases with release offsets of 0, −2, and +2 ticks after tick zero. The rank prioritizes passes, staged orders, fewer depletions, shorter mean cycle time, lower energy use, and fewer traffic denials. Three independent development fits (7253, 7277, and 7291) passed 36/36 with selected checkpoints at 9,000, 9,500, and 8,000 episodes. Two alternative settings also passed 36/36 in development. The selected recipe had the shortest mean cycle time among those settings. These development evaluations selected a policy within each fit and made no updates to its action values.
+
+The recipe was frozen before confirmation. The fits on fresh seeds 8423 and 8443 selected episodes 12,000 and 11,500, respectively, using only the development shifts. The held-out replication panel moved post-zero releases one tick later, and the initial confirmation panel moved them three ticks earlier. Both panels retained the same 80-tick horizon, full starting charge, and four-order target.
+
+| Configuration | Replication passes | Orders staged | Mean order cycle ticks | Mean shift energy |
+| --- | ---: | ---: | ---: | ---: |
+| Default SARSA | 0/8 | 0 | — | 91.90 |
+| Reward-only SARSA | 0/8 | 6 | — | 54.40 |
+| Tuned single-table SARSA | 0/8 | 16 | 36.63 | 84.85 |
+| Factored SARSA using the final training policy | 8/8 | 32 | 29.75 | 103.55 |
+| Factored SARSA using the development checkpoint | **8/8** | **32** | **29.44** | **103.70** |
+
+The selected checkpoints also passed **8/8** on the initial confirmation panel, with a mean cycle time of 31.34 ticks and mean shift energy of 103.20. They staged exactly four orders per shift across both panels, giving five orders per 100 ticks. Both policies had zero depletions, blocked moves, and stalls. Each panel contained one isolated movement denial, which the simulator records separately from a stall. The matched final-policy control tied the replication pass rate and used 0.15 fewer energy units per shift on average. The selected checkpoint was 0.31 ticks faster per order under the stated efficiency ranking.
+
+Deterministic dispatch staged the same four orders in every distinct schedule. It averaged 28.56 cycle ticks on the replication panel and 30.00 on the initial panel. It passed all four replication schedules and three of the four initial schedules. Its CARTON-first paced shift on the initial panel had one depletion. The eight reference trials are recorded in `download.csv/bmds2114-v7-checkpoints-20261208-matched-dispatch.csv`.
+
+Manifests, episode and trial CSVs, and per-seed JSON files are under `download.csv/bmds2114-v7-checkpoints-20261208-*`. The website exposes the same settings under **SARSA action values → Factored state tables** and **Policy used after training → Best development checkpoint**. **Study evaluation** reports the selected episode and can evaluate the shifted development schedules or the reserved panels. The production v31 browser retrained seed 8443 for 12,000 shifts, selected the same episode-11,500 checkpoint, and exactly reproduced all four replication trial records.
+
 The following comparisons document the earlier simulator and learning packages.
 
 | Decision | Baseline and follow-up | Interpretation |
@@ -515,7 +568,7 @@ The following comparisons document the earlier simulator and learning packages.
 
 ## 7.1 Answer to the research questions
 
-In the scratch-only study, Q-learning achieved 4/4 V0 passes at 180 episodes, tied with SARSA on pass rate, mean ticks, energy, and denials. V1 Q-learning achieved 8/8 at 480 episodes on the alternate starts, averaging 14 ticks and 13.20 energy units. V1 PPO achieved 8/8 in the wider follow-up at 960 episodes, averaging 15 ticks and 14.20 energy units on different seeds. The targeted charging diagnostic reached 3/8 in V2 and 1/8 in V3. V2–V7 still lack an all-check passing policy under the tested configurations. The pilot comparisons below describe the earlier training protocol.
+In the scratch-only study, Q-learning achieved 4/4 V0 passes at 180 episodes, tied with SARSA on pass rate, mean ticks, energy, and denials. V1 Q-learning achieved 8/8 at 480 episodes on the alternate starts, averaging 14 ticks and 13.20 energy units. V1 PPO achieved 8/8 in the wider follow-up at 960 episodes, averaging 15 ticks and 14.20 energy units on different seeds. V2 SARSA subsequently passed 16/16 varied-charge confirmation trials and 8/8 on the original replication panel. V3 reached 1/8 in the targeted PPO follow-up. V7 factored SARSA with development checkpoint selection passed all 16 trials across both reserved panels. The pilot comparisons below describe the earlier training protocol.
 
 | Objective | Evidence | Implication |
 | --------------- | ------------------- | ---------------------- |
@@ -541,13 +594,13 @@ The private dashboard labels site behavior and provides traces for the observed 
 
 Three repeated seeds help show variation, but each panel shares a small collection of order, floor, charge, traffic, and release cases. Counts describe tested coverage. Facility safety and throughput require independent observations. Charted energy and simulated time require calibration for comparison with physical systems. The model uses discrete ticks and actions and has no changing speed or gyroscope setting.
 
-Current scratch-only tests confirm one-way V0 and fixed-floor V1 on the reported panels. The charging, packing, layout, traffic, and fleet results still fall short of the all-check target in the reported trials. Further confirmation needs independent floor geometries and release streams in addition to more training seeds.
+Current scratch-only tests meet the acceptance rules for one-way V0, fixed-floor V1, charging-dock V2, and recurring fulfillment V7 on the reported panels. Packing, layout transfer, shared aisles, and joint delivery in V3–V6 still need all-check confirmation. The V7 confirmatory panels vary release timing on the same floor. Further confirmation needs independent floor geometries and release streams in addition to more training seeds.
 
 # 8. Conclusion and Future Work
 
 Q-learning provides a defensible starting point for fixed-floor navigation, correct-order pickup, and charge and service diagnosis. Under the extended V2 protocol, its default reward and discount matched the battery-aware reference in all 12 confirmation trials. V3 still exposed low-charge limitations. V4 justified carrying forward the geometry-based DQN package and mixed-floor training for a fresh transfer test. V5 showed that the combined removal of peer features and traffic-specific guidance improved completion under the tested traffic rules. V6 showed that sampled execution helps the trained local PPO actors coordinate compared with their greedy actions. In V7, dispatch remains the stronger operational reference for throughput and backlog.
 
-The scratch-only study supports Q-learning as a baseline for V0 and V1 on the tested cases. The milestone rewards tested so far have not established a passing configuration for V2–V7. Further work should test the charge and service failures identified in the trial records and verify candidate policies on new floors and release patterns. Warehouse RL Lab reproduces the configured training and frozen trials and visualizes the learned and reference behavior. [Dashboard illustration](#dashboard-demonstration).
+The scratch-only study supports Q-learning as a baseline for V0 and V1 on the tested cases. V2 SARSA met every recorded confirmation check after varying the training charge and grouping battery readings. V7 factored SARSA with development checkpoint selection staged four orders in every reserved shift with zero depletions, blocked moves, or stalls. Further work should verify candidate policies on new floors and release patterns. Warehouse RL Lab reproduces the configured training and frozen trials and visualizes the learned and reference behavior. [Dashboard illustration](#dashboard-demonstration).
 
 A possible V8 would adapt V7 to a facility with an approved floor plan and fleet specification. Measured order arrivals and travel, pickup, packing, and charging times would support calibration. Separate facility observations would test whether the model reproduces route times, station waits, and throughput. [Site-based simulation proposal](../research/Warehouse_Environment_Roadmap.md#future-possibility).
 
@@ -565,13 +618,14 @@ A possible V8 would adapt V7 to a facility with an approved floor plan and fleet
 
 ### A.1 Source records and live training
 
-The study used three evidence series. A training row describes a completed episode or shift. A frozen replay row describes one evaluation case after training, paired with a route or dispatch reference as applicable.
+A training row describes a completed episode or shift. A frozen evaluation row describes one fresh execution of the fitted policy, paired with a route or dispatch reference as applicable.
 
 | Series | Source and role |
 | --- | --- |
 | Initial browser study | Private Warehouse RL Lab, 1 and 4 December 2026. Thirteen dashboard CSV exports record target training. Separate browser replay observations record frozen outcomes and reference traces. |
 | Additional browser V4 test | Hosted v15, source `6b5e663756215c54425edfd1edd71a164b8506c3`. One Q-learning export and eight frozen cases on two floors. |
 | Controlled study | Packaged v14, source `34a6a258e0a9b0614aae2db4f91eb703e8fc8c9d`. Matched scripts recorded run budgets, completed training episodes, frozen cases, and selected traces for V0–V7. |
+| Scratch-only study | Local and website runs on 8 December 2026. The final V2 and V7 CSVs and reproduction files record training seeds, configurations, cases, and the simulator fingerprint. Site v31 was deployed at 18:43 SGT from Site source `250fba52a035f675e8e6a9ab272d2f9331b3dec4`, built from the `codex/hint-free-training` worktree at base `3635088` with the verified study changes. Its simulator fingerprint is `f2cd8acf8c785d81ee6f53b7cf9970810cada265618ceb8e72395b6895930513`. |
 
 | Phase and configuration | Training seeds | Target scope | Recorded target ticks |
 | ----------- | ------- | ----------- | -----------: |

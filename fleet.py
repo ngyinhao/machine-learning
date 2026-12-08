@@ -61,7 +61,10 @@ class FleetObservation:
         )
 
 
-def policy_observation(actions, *, position, peer, target, home, charge, carrying, packed, remaining, key, active):
+def policy_observation(actions, *, position, peer, target, home, charge, carrying, packed, remaining, key, active,
+                       tabular=False):
+    if tabular:
+        return FleetObservation(actions, ((),) if active else (), (), 0, key, guided=False)
     values = (
         1.0, *(coordinate / 9 for coordinate in (*position, *peer, *target, *home)),
         charge / BATTERY_CAPACITY, float(carrying), float(packed), remaining,
@@ -317,6 +320,7 @@ class FleetRun:
     warehouse_type = FleetWarehouse
     reward_weights = FLEET_REWARD_WEIGHTS
     rewards = staticmethod(fleet_rewards)
+    reward_terms = REWARD_TERMS
 
     @staticmethod
     def energy_spent(events):
@@ -340,13 +344,16 @@ class FleetRun:
     def _episode(self, case, *, learn, trace, random_source=None):
         return collect_episode(self._episode_steps(case, learn=learn, trace=trace, random_source=random_source), trace)
 
+    def _warehouse_for_episode(self, case, learn):
+        return self.warehouse_type(*case)
+
     def _episode_steps(self, case, *, learn, trace, random_source=None):
         if learn and self.legacy_policy:
             raise ValueError("Archived policies are available for evaluation only.")
-        warehouse = self.warehouse_type(*case)
+        warehouse = self._warehouse_for_episode(case, learn)
         if trace:
             yield warehouse.frame()
-        totals = dict.fromkeys(REWARD_TERMS, 0.0)
+        totals = dict.fromkeys(self.reward_terms, 0.0)
         trajectory = []
         energy = 0.0
         episode = len(self.history) + int(learn)
@@ -362,7 +369,7 @@ class FleetRun:
         while warehouse.outcome == "running":
             if self.policy is not None:
                 actions, old_probabilities = self.policy.select(observations, self.random if learn else random_source)
-            events = warehouse.step(actions, observations)
+            events = self._step(warehouse, actions, observations)
             rewards = self.rewards(events, warehouse.outcome, self.reward_weights)
             energy += self.energy_spent(events)
             for term, value in rewards.items():
@@ -376,7 +383,8 @@ class FleetRun:
             if learn:
                 training_reward = sum(rewards.values())
                 if self.policy is None:
-                    self._observe_actions(observations, actions, training_reward, next_observations, next_actions)
+                    rewards_by_learner = self._learner_rewards(events, training_reward)
+                    self._observe_actions(observations, actions, rewards_by_learner, next_observations, next_actions)
                 else:
                     trajectory.append((observations, actions, old_probabilities, training_reward / 100))
             if self.agents and next_observations is not None:
@@ -402,8 +410,15 @@ class FleetRun:
             for agent, observation in zip(self.agents, observations)
         )
 
-    def _observe_actions(self, observations, actions, reward, next_observations, next_actions):
-        for index, (agent, observation, action) in enumerate(zip(self.agents, observations, actions)):
+    @staticmethod
+    def _step(warehouse, actions, observations):
+        return warehouse.step(actions, observations)
+
+    def _learner_rewards(self, events, team_reward):
+        return (team_reward,) * len(self.agents)
+
+    def _observe_actions(self, observations, actions, rewards, next_observations, next_actions):
+        for index, (agent, observation, action, reward) in enumerate(zip(self.agents, observations, actions, rewards)):
             if observation.action_features:
                 successor = next_observations[index] if next_observations else None
                 if successor is not None and not successor.action_features:

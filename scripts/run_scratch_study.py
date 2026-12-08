@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from agents import policy_snapshot
-from dashboard_api import DashboardSession, evaluation_agents, run_type_for
+from dashboard_api import MAX_EPISODES, DashboardSession, evaluation_agents, run_type_for
 from scripts.build_hosted_dashboard import simulator_provenance
 from study_evaluation import PHASES
 
@@ -27,6 +27,23 @@ ALGORITHMS = ("q_learning", "sarsa", "dqn", "ppo")
 SEEDS = {"development": (6101, 6113, 6121, 6131), "confirmation": (7103, 7109, 7121, 7127)}
 METRICS = ("passed", "orders_completed", "depletions", "blocked", "stalls", "denials", "cost_ticks", "energy")
 KEYS = ("phase", "split", "stage", "algorithm", "configuration", "fit_id")
+FACTORED_SEEDS = {"development": (7187, 7193, 7207, 7229), "confirmation": (8231, 8243)}
+CHECKPOINT_SEEDS = {"development": (7253, 7277, 7291), "confirmation": (8423, 8443)}
+
+
+def factored_fulfillment_configs(episodes):
+    environment = PHASES["v7"]
+    default = dict(environment=environment, episodes=episodes, algorithm="sarsa")
+    weights = {**asdict(run_type_for(environment).reward_weights),
+               "pickup_reward": 35, "queue_reward": 60, "packing_reward": 80, "return_reward": 120,
+               "delivery_reward": 250, "blocked_cost": 12, "failure_cost": 150, "time_cost": 1,
+               "energy_cost": 3, "charge_reward": 3}
+    reward_only = {**default, "reward_weights": weights}
+    tuned = {**reward_only, "local_peer_state": True, "individual_rewards": True, "varied_shift_charge": True,
+             "alpha": 0.3, "gamma": 0.995, "epsilon_min": 0.01, "decay_fraction": 0.5, "initial_q": 0}
+    factored = {**tuned, "factored_sarsa": True}
+    return {"default": default, "reward_only": reward_only, "matched_single_table": tuned, "factored": factored,
+            "selected_checkpoint": {**factored, "select_v7_checkpoint": True}}
 
 
 def json_text(value):
@@ -77,9 +94,10 @@ class Study:
         self.expanded = expanded
         self.fits = {}
 
-    def trials(self, config, split, stage):
+    def trials(self, config, split, stage, panel=None):
         identifier = digest(config)
-        panel = split if split == "development" else "replication" if self.replication else "initial"
+        if panel is None:
+            panel = split if split == "development" else "replication" if self.replication else "initial"
         rows = []
         for seed in self.seeds[split]:
             fit_id = digest((split, seed, config))
@@ -166,6 +184,147 @@ class Study:
         print(f"{self.phase}: validation leader {leader}; confirmation {best} {passed}/{len(ranked[best])}", flush=True)
         return dict(validation_leader=leader, reward=chosen_reward, best=best, passes=passed, trials=len(ranked[best]))
 
+    def collect_charging_diagnostic(self):
+        environment = PHASES[self.phase]
+        defaults = asdict(run_type_for(environment).reward_weights)
+        reward = {**defaults, "pickup_reward": 30, "delivery_reward": 200, "failure_cost": 75}
+        learners = (
+            ("q_learning", 0.35, 0.99, 0.10, 5),
+            ("q_learning", 0.20, 0.995, 0.03, 0),
+            ("sarsa", 0.25, 0.99, 0.05, 0),
+            ("q_learning", 0.50, 0.98, 0.05, 60),
+        )
+        candidates = []
+        protocol = "varied" if self.expanded else "mixed"
+        intervals = (2, 3, 4, 5, 6, 8, 10, 15) if self.expanded else (5, 10, 2, 20, 0)
+        if self.expanded:
+            learners = (
+                ("sarsa", 0.25, 0.99, 0.05, 0),
+                ("sarsa", 0.30, 0.985, 0.05, 0),
+                ("sarsa", 0.20, 0.995, 0.03, 0),
+                ("q_learning", 0.20, 0.995, 0.03, 0),
+            )
+        for interval in intervals:
+            for index, (algorithm, alpha, gamma, epsilon_min, initial_q) in enumerate(learners, 1):
+                config = dict(environment=environment, episodes=self.episodes, algorithm=algorithm,
+                              battery_protocol=protocol, charge_bucket=interval, alpha=alpha, gamma=gamma,
+                              epsilon_min=epsilon_min, initial_q=initial_q, reward_weights=reward)
+                rows = self.trials(config, "development", f"charge_band_{interval}_settings_{index}",
+                                   panel="charging-development" if self.expanded else None)
+                candidates.append((config, rows))
+                print(f"{self.phase}: {algorithm} charge band {interval}, "
+                      f"{sum(row['passed'] for row in rows)}/{len(rows)} development passes", flush=True)
+        selected, development = max(candidates, key=lambda candidate: rank(candidate[1]))
+        exact = {**selected, "charge_bucket": 0}
+        comparisons = (
+            ("default", dict(environment=environment, episodes=self.episodes, algorithm=selected["algorithm"],
+                             reward_weights=defaults)),
+            ("reward_only", dict(environment=environment, episodes=self.episodes, algorithm=selected["algorithm"],
+                                 reward_weights=reward)),
+            ("full_exact", {**exact, "battery_protocol": "full"}),
+            ("mixed_exact", exact),
+            ("selected", selected),
+        )
+        results = {}
+        for stage, config in comparisons:
+            rows = self.trials(config, "confirmation", stage, panel="charging-validation" if self.expanded else None)
+            results[stage] = dict(passes=sum(row["passed"] for row in rows), trials=len(rows),
+                                  configuration=digest(config), mean_ticks=mean(row["cost_ticks"] for row in rows),
+                                  mean_energy=mean(row["energy"] for row in rows))
+        print(f"{self.phase}: charging diagnostic confirmation {results}", flush=True)
+        return dict(selected=selected, development_passes=sum(row["passed"] for row in development), results=results)
+
+    def collect_fulfillment_diagnostic(self, recharge=False, multi_step=False):
+        environment = PHASES[self.phase]
+        defaults = asdict(run_type_for(environment).reward_weights)
+        credits = {"pickup_reward": 35, "queue_reward": 60, "packing_reward": 80, "return_reward": 120,
+                   "delivery_reward": 250, "blocked_cost": 8, "failure_cost": 100}
+        candidates = []
+        for algorithm in ("sarsa",) if recharge or multi_step else ("sarsa", "q_learning"):
+            common = dict(environment=environment, episodes=self.episodes, algorithm=algorithm,
+                          local_peer_state=True, alpha=0.25, gamma=0.995, epsilon_min=0.04, initial_q=0)
+            variants = (
+                ("local_default_rewards", common),
+                ("local_workflow_credits", {**common, "reward_weights": {**defaults, **credits}}),
+                ("higher_exploration", {**common, "epsilon_min": 0.12, "decay_fraction": 0.95,
+                                        "reward_weights": {**defaults, **credits}}),
+                ("larger_workflow_credits", {**common, "reward_weights": {
+                    **defaults, **credits, "queue_reward": 200, "packing_reward": 200, "return_reward": 300,
+                }}),
+            )
+            if self.expanded:
+                common = {**common, "individual_rewards": True}
+                variants = (
+                    ("individual_workflow_credits", {**common, "reward_weights": {**defaults, **credits}}),
+                    ("individual_larger_credits", {**common, "reward_weights": {
+                        **defaults, **credits, "failure_cost": 250, "return_reward": 250,
+                    }}),
+                    ("individual_low_exploration", {**common, "epsilon_min": 0.02, "decay_fraction": 0.45,
+                                                    "reward_weights": {**defaults, **credits}}),
+                )
+            if recharge:
+                common = {**common, "individual_rewards": True}
+                if self.expanded:
+                    common = {**common, "varied_shift_charge": True, "epsilon_min": 0.025, "decay_fraction": 0.65}
+                variants = tuple((f"charge_credit_{weight}", {**common, "reward_weights": {
+                    **defaults, **credits, "time_cost": 1, "energy_cost": max(weight, 2), "charge_reward": weight,
+                }}) for weight in ((0, 2, 5, 9) if self.expanded else (2, 5, 9)))
+            if multi_step:
+                common = {**common, "alpha": 0.16, "individual_rewards": True, "epsilon_min": 0.03,
+                          "decay_fraction": 0.7, "reward_weights": {**defaults, **credits}}
+                variants = tuple((f"sarsa_{steps}_step", {**common, "sarsa_update_steps": steps})
+                                 for steps in (3, 6, 12)) + (
+                    ("sarsa_6_step_varied", {**common, "sarsa_update_steps": 6, "varied_shift_charge": True}),
+                )
+            for name, config in variants:
+                rows = self.trials(config, "development", name)
+                candidates.append((config, rows))
+                print(f"{self.phase}: {algorithm} {name}, {sum(row['passed'] for row in rows)}/{len(rows)} passes, "
+                      f"{sum(row['orders_completed'] for row in rows)} orders staged", flush=True)
+        selected, development = max(candidates, key=lambda candidate: rank(candidate[1]))
+        full_peer = {name: value for name, value in selected.items() if name != "local_peer_state"}
+        if multi_step:
+            comparison = ("matched_one_step", {**selected, "sarsa_update_steps": 1})
+        elif recharge and self.expanded:
+            comparison = ("matched_full_start", {name: value for name, value in selected.items() if name != "varied_shift_charge"})
+        elif recharge:
+            comparison = ("matched_no_charge_credit", {
+                **selected, "reward_weights": {**selected["reward_weights"], "charge_reward": 0},
+            })
+        elif self.expanded:
+            comparison = ("matched_team_reward", {name: value for name, value in selected.items() if name != "individual_rewards"})
+        else:
+            comparison = ("full_peer", full_peer)
+        comparisons = (
+            ("default", dict(environment=environment, episodes=self.episodes, algorithm=selected["algorithm"])),
+            comparison,
+            ("selected", selected),
+        )
+        results = {}
+        for stage, config in comparisons:
+            rows = self.trials(config, "confirmation", stage)
+            results[stage] = dict(passes=sum(row["passed"] for row in rows), trials=len(rows),
+                                  configuration=digest(config), orders=sum(row["orders_completed"] for row in rows),
+                                  mean_ticks=mean(row["cost_ticks"] for row in rows))
+        print(f"{self.phase}: fulfillment diagnostic confirmation {results}", flush=True)
+        return dict(selected=selected, development_passes=sum(row["passed"] for row in development), results=results)
+
+    def collect_factored_fulfillment(self, checkpoints=False):
+        configs = factored_fulfillment_configs(self.episodes)
+        stage = "selected_checkpoint" if checkpoints else "factored"
+        if not checkpoints:
+            del configs["selected_checkpoint"]
+        chosen = configs[stage]
+        development = self.trials(chosen, "development", stage, "shift-development" if checkpoints else "development")
+        results = {}
+        for stage, config in configs.items():
+            rows = self.trials(config, "confirmation", stage)
+            results[stage] = dict(passes=sum(row["passed"] for row in rows), trials=len(rows),
+                                  configuration=digest(config), orders=sum(row["orders_completed"] for row in rows),
+                                  mean_ticks=mean(row["cost_ticks"] for row in rows))
+        return dict(selected=chosen, development_passes=sum(row["passed"] for row in development),
+                    results=results)
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -177,11 +336,40 @@ def main():
     parser.add_argument("--replication", action="store_true", help="Use fresh seeds and alternate confirmation cases.")
     parser.add_argument("--service-rewards", action="store_true", help="Screen pickup and packing rewards on development cases.")
     parser.add_argument("--expanded", action="store_true", help="Use fresh seeds and a wider tuning grid.")
+    parser.add_argument("--seed-offset", type=int, default=0, help="Shift both seed sets for a separate diagnostic round.")
+    diagnostic = parser.add_mutually_exclusive_group()
+    diagnostic.add_argument("--charging-diagnostic", action="store_true", help="Screen charge observations for V2.")
+    diagnostic.add_argument("--fulfillment-diagnostic", action="store_true", help="Screen local peer observations and credits for V7.")
+    diagnostic.add_argument("--recharge-diagnostic", action="store_true", help="Screen V7 recharge credits.")
+    diagnostic.add_argument("--multi-step-diagnostic", action="store_true", help="Screen V7 SARSA update horizons.")
+    diagnostic.add_argument("--factored-sarsa-diagnostic", action="store_true", help="Repeat the V7 factored SARSA comparison.")
+    diagnostic.add_argument("--checkpoint-diagnostic", action="store_true", help="Repeat the V7 checkpoint comparison.")
     args = parser.parse_args()
-    if not 25 <= args.episodes <= 3000 or not args.output.is_dir() or not re.fullmatch(r"[a-z0-9-]+", args.label):
-        parser.error("Use 25–3000 episodes, an existing output directory, and a lowercase label.")
+    if not 25 <= args.episodes <= MAX_EPISODES or not args.output.is_dir() or not re.fullmatch(r"[a-z0-9-]+", args.label):
+        parser.error(f"Use 25–{MAX_EPISODES} episodes, an existing output directory, and a lowercase label.")
     offset = 300 if args.expanded else 200 if args.service_rewards else 100 if args.replication else 0
     seeds = {split: tuple(seed + offset for seed in values[:args.seeds]) for split, values in SEEDS.items()}
+    if args.charging_diagnostic:
+        if args.phase != ["v2"] or not args.replication or args.seeds != 2:
+            parser.error("Use --phase v2 --replication --seeds 2 for the charging diagnostic.")
+        seeds = ({"development": (6907, 6911), "confirmation": (7901, 7907)} if args.expanded else
+                 {"development": (6803, 6811), "confirmation": (7807, 7817)})
+    if args.fulfillment_diagnostic or args.recharge_diagnostic or args.multi_step_diagnostic:
+        if args.phase != ["v7"] or not args.replication or args.seeds != 2:
+            parser.error("Use --phase v7 --replication --seeds 2 for the fulfillment diagnostic.")
+        seeds = ({"development": (6923, 6937), "confirmation": (7927, 7933)} if args.expanded else
+                 {"development": (6809, 6823), "confirmation": (7831, 7841)})
+        if args.recharge_diagnostic:
+            seeds = {"development": (7069, 7079), "confirmation": (8069, 8081)}
+        if args.multi_step_diagnostic:
+            seeds = {"development": (7297, 7307), "confirmation": (8309, 8311)}
+    if args.factored_sarsa_diagnostic or args.checkpoint_diagnostic:
+        if args.phase != ["v7"] or not args.replication:
+            parser.error("Use --phase v7 --replication for the factored SARSA diagnostic.")
+        seeds = CHECKPOINT_SEEDS if args.checkpoint_diagnostic else FACTORED_SEEDS
+    seeds = {split: tuple(seed + args.seed_offset for seed in values) for split, values in seeds.items()}
+    if any(not 0 <= seed < 2**32 for values in seeds.values() for seed in values):
+        parser.error("The seed offset produces an invalid training seed.")
     fields = {
         "runs": (*KEYS, "seed", "episodes", "ticks", "seconds", "config_json", "policy_sha256"),
         "training": (*KEYS, "seed", "episode", "result_json"),
@@ -192,6 +380,12 @@ def main():
         "engine": simulator_provenance(), "python": platform.python_version(), "episodes": args.episodes,
         "seeds": seeds, "replication": args.replication, "service_rewards": args.service_rewards,
         "expanded": args.expanded,
+        "charging_diagnostic": args.charging_diagnostic,
+        "fulfillment_diagnostic": args.fulfillment_diagnostic,
+        "recharge_diagnostic": args.recharge_diagnostic,
+        "multi_step_diagnostic": args.multi_step_diagnostic,
+        "factored_sarsa_diagnostic": args.factored_sarsa_diagnostic,
+        "checkpoint_diagnostic": args.checkpoint_diagnostic,
         "runner_sha256": sha256(Path(__file__).read_bytes()).hexdigest(),
         "git_commit": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
     }
@@ -206,9 +400,24 @@ def main():
         manifest["phases"] = {}
         try:
             for phase in args.phase:
-                manifest["phases"][phase] = Study(
+                study = Study(
                     phase, writers, seeds, args.episodes, args.replication, args.service_rewards, args.expanded,
-                ).collect()
+                )
+                if args.charging_diagnostic:
+                    result = study.collect_charging_diagnostic()
+                elif args.fulfillment_diagnostic:
+                    result = study.collect_fulfillment_diagnostic()
+                elif args.recharge_diagnostic:
+                    result = study.collect_fulfillment_diagnostic(recharge=True)
+                elif args.multi_step_diagnostic:
+                    result = study.collect_fulfillment_diagnostic(multi_step=True)
+                elif args.factored_sarsa_diagnostic:
+                    result = study.collect_factored_fulfillment()
+                elif args.checkpoint_diagnostic:
+                    result = study.collect_factored_fulfillment(checkpoints=True)
+                else:
+                    result = study.collect()
+                manifest["phases"][phase] = result
                 for stream in streams:
                     stream.flush()
         except BaseException:
