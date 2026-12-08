@@ -302,23 +302,12 @@
             </dl>
             <progress id="progress" max="1500" value="0" aria-label="Training progress" aria-describedby="progress-label"></progress>
             <span id="progress-label" class="sr-only">0 of 1,500 episodes</span>
-            <section class="run-archive" id="run-archive" aria-labelledby="run-archive-heading" hidden>
-              <div>
-                <h3 id="run-archive-heading">Keep this result</h3>
-                <p>Save the completed run, results, and a replay for the Factory Display.</p>
-              </div>
-              <div class="run-archive-actions">
-                <label for="run-notes">Notes (optional)</label>
-                <textarea id="run-notes" maxlength="1000" rows="2"></textarea>
-                <label for="run-name">Run name</label>
-                <input id="run-name" type="text" maxlength="80" placeholder="e.g. V7 PPO seed 42">
-                <button id="save-run" type="button">Save run</button>
-              </div>
-              <p id="run-save-status" class="hint" role="status"></p>
-            </section>
           </section>
           <details class="curve-panel" id="curve-panel">
-            <summary id="curve-heading">Learning curve <span id="curve-selection" hidden></span></summary>
+            <summary id="curve-heading">
+              Live learning curve <span id="curve-status" hidden></span>
+              <span id="curve-selection" hidden></span>
+            </summary>
             <div id="chart-empty" class="chart-empty">
               <h3 id="chart-empty-heading"><i data-icon="clock"></i><span data-label>Loading the warehouse</span></h3>
               <p id="chart-empty-note">The chart will be available when training setup is ready.</p>
@@ -334,6 +323,20 @@
               </figcaption>
             </figure>
           </details>
+          <section class="run-archive" id="run-archive" aria-labelledby="run-archive-heading" hidden>
+            <div>
+              <h3 id="run-archive-heading">Keep this result</h3>
+              <p>Save the completed run, results, and a replay for the Factory Display.</p>
+            </div>
+            <div class="run-archive-actions">
+              <label for="run-notes">Notes (optional)</label>
+              <textarea id="run-notes" maxlength="1000" rows="2"></textarea>
+              <label for="run-name">Run name</label>
+              <input id="run-name" type="text" maxlength="80" placeholder="e.g. V7 PPO seed 42">
+              <button id="save-run" type="button">Save run</button>
+            </div>
+            <p id="run-save-status" class="hint" role="status"></p>
+          </section>
         </div>
         <div id="episodes-region">
           <section class="episode-monitor" aria-labelledby="monitor-heading">

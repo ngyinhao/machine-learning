@@ -16,6 +16,7 @@ const mapContext = map.getContext("2d");
 const previewFrames = new WeakSet();
 const chart = byId("chart");
 const curvePanel = byId("curve-panel");
+const curveStatus = byId("curve-status");
 const player = map.closest(".floor-panel");
 const configure = byId("configure");
 const configDialog = byId("run-settings");
@@ -457,6 +458,11 @@ function refreshControls() {
     Complete: "check", Disconnected: "alert", Loading: "clock" })[status];
   setLabeledIcon(byId("status"), status, statusIcon);
   byId("status").dataset.tone = tone;
+  curveStatus.hidden = !runId;
+  if (runId) {
+    const label = `${status} · ${number(history.length, 0)} / ${number(total, 0)} episodes`;
+    if (curveStatus.textContent !== label) curveStatus.textContent = label;
+  }
   const emptyMessage = emptyChartMessages[status === "Starting" ? "Training" : status];
   if (!history.length && emptyMessage) {
     const [title, note] = emptyMessage;
@@ -604,8 +610,11 @@ function paintChart() {
   const top = fontSize;
   const bottom = height - fontSize * 3.5;
   if (right <= left || bottom <= top) return;
+  let episodeLimit = 50;
+  while (episodeLimit < history.length) episodeLimit *= 2;
+  episodeLimit = Math.min(episodeLimit, total);
   const coordinates = (episode, reward) => [
-    left + (right - left) * episode / total,
+    left + (right - left) * episode / episodeLimit,
     bottom - (bottom - top) * (reward - lowest) / (highest - lowest),
   ];
   context.fillStyle = style.getPropertyValue("--muted").trim();
@@ -624,9 +633,9 @@ function paintChart() {
   context.textAlign = "left";
   context.fillText("0", left, bottom + fontSize);
   context.textAlign = "right";
-  context.fillText(number(total, 0), right, bottom + fontSize);
+  context.fillText(number(episodeLimit, 0), right, bottom + fontSize);
   context.textAlign = "center";
-  const middleEpisode = Math.floor(total / 2);
+  const middleEpisode = Math.floor(episodeLimit / 2);
   context.fillText(number(middleEpisode, 0), coordinates(middleEpisode, 0)[0], bottom + fontSize);
   context.fillText("Training episode", (left + right) / 2, bottom + fontSize * 2.5);
 
@@ -650,6 +659,11 @@ function paintChart() {
   context.lineWidth = 2.25;
   context.lineJoin = "round";
   context.stroke();
+  const [latestX, latestY] = coordinates(history.at(-1).episode, averages.at(-1));
+  context.beginPath();
+  context.arc(latestX, latestY, 3, 0, Math.PI * 2);
+  context.fillStyle = context.strokeStyle;
+  context.fill();
   const selected = episodeGrid.selected?.episode;
   if (selected) {
     const [horizontal, vertical] = coordinates(selected.episode, selected.reward);
@@ -1109,6 +1123,7 @@ async function advance() {
   refreshControls();
   try {
     const result = await request("advance", { run_id: runId, cursor: history.length });
+    const firstResults = !history.length && result.episodes.length > 0;
     for (const episode of result.episodes) {
       history.push(episode);
       const recent = history.slice(-25);
@@ -1123,6 +1138,7 @@ async function advance() {
     }
     if (result.episodes.length) clearEvaluation();
     if (result.complete) status = "Complete";
+    if (firstResults) curvePanel.open = true;
     refreshMetrics();
   } catch (error) {
     status = "Paused";
