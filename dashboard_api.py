@@ -7,9 +7,9 @@ from itertools import product
 import json
 from uuid import uuid4
 
-from agents import FleetPPOSettings, policy_snapshot, restore_policy
+from agents import FleetPPOSettings, PPOSettings, policy_snapshot, restore_policy
 from fleet import (
-    FLEET_CASES, FLEET_CHARGERS, FLEET_Q_LEARNING_DEFAULTS, FLEET_STANDARD_CASES,
+    FLEET_CASES, FLEET_CHARGERS, FLEET_Q_LEARNING_DEFAULTS, FLEET_STANDARD_CASES, FLEET_TRAINING_PROTOCOLS,
     FleetRun, fleet_reference,
 )
 from fulfillment import (
@@ -19,8 +19,9 @@ from fulfillment import (
 from study_evaluation import evaluate_study_policy
 from warehouse import (
     AGENTS, BATTERY_CAPACITY, BATTERY_PROTOCOLS, BATTERY_STARTS, CHARGER, CHARGE_BUCKET_MAX, DOCK, ENERGY_SCALE, EXPLORATION_DEFAULTS,
-    FLOOR_PLANS, HELD_OUT_LAYOUT, HORIZON, LAYOUT, PACKING_STATION, PICK_BAYS, REPLENISHMENT_ROUTE,
-    REPLENISHMENT_STEP, START, TABULAR_DEFAULTS, TrainingRun, demo_route, shared_aisle_previews,
+    FLOOR_PLANS, HELD_OUT_LAYOUT, HORIZON, LAYOUT, LAYOUT_BATTERY_PROTOCOLS, PACKING_STATION, PICK_BAYS, REPLENISHMENT_ROUTE,
+    REPLENISHMENT_STEP, START, TABULAR_DEFAULTS, TRANSFER_FLOOR, TRANSFER_LAYOUT, TrainingRun,
+    demo_route, generated_layouts, offset_training_layouts, shared_aisle_previews,
 )
 
 
@@ -41,7 +42,7 @@ INTEGER_HYPERPARAMETERS = ("epochs", "rollout_episodes")
 FLEET_PPO_DEFAULTS = asdict(FleetPPOSettings())
 MIN_REWARD_WEIGHT = 0
 MAX_REWARD_WEIGHT = 1000
-MAX_EPISODES = 12000
+MAX_EPISODES = 24000
 
 
 def training_hyperparameters():
@@ -53,9 +54,12 @@ def training_hyperparameters():
             if name in defaults
         ]
         for algorithm, defaults in {
-            **TABULAR_DEFAULTS, "dqn": EXPLORATION_DEFAULTS, "fleet:ppo": FLEET_PPO_DEFAULTS,
+            **TABULAR_DEFAULTS, "dqn": EXPLORATION_DEFAULTS, "ppo": asdict(PPOSettings()), "fleet:ppo": FLEET_PPO_DEFAULTS,
         }.items()
     }
+    for field in fields["ppo"]:
+        if field["name"] in ("actor_learning_rate", "critic_learning_rate"):
+            field["max"] = 1
     for field in fields["q_learning"]:
         fleet_default = FLEET_Q_LEARNING_DEFAULTS[field["name"]]
         if fleet_default != field["default"]:
@@ -96,6 +100,13 @@ def warehouse_payload():
                 },
             }
             for layout, floor in FLOOR_PLANS.items()
+        },
+        "generated_floors": {
+            layout: {"name": floor.name, "cells": floor.cells, "charger": floor.start, "dock": floor.dock,
+                     "packing_station": floor.packing_station, "pick_bays": floor.pick_bays}
+            for layout, (floor, _) in {
+                **generated_layouts(), **offset_training_layouts(), TRANSFER_LAYOUT: (TRANSFER_FLOOR, None),
+            }.items()
         },
         "shared_aisles": {
             "parking": REPLENISHMENT_ROUTE[0], "replenishment_bay": REPLENISHMENT_ROUTE[REPLENISHMENT_STEP],
@@ -158,12 +169,18 @@ def training_config(payload):
         raise ValueError("Packing rewards require a packing environment.")
     if environment == "navigation" and config["reward_weights"].pickup_reward:
         raise ValueError("Pickup rewards require an environment with item pickup.")
+    if environment in ("navigation", "stocked_racks") and config["reward_weights"].charge_reward:
+        raise ValueError("Recharge rewards require an environment with batteries.")
+    if environment in ("navigation", "stocked_racks", FulfillmentRun.environment) and config["reward_weights"].top_up_reward:
+        raise ValueError("Episode top-up rewards are available in V2–V6.")
     battery_protocol_environments = {
         "charging_dock", "pack_and_stage", "multiple_layouts", "shared_aisles", FleetRun.environment,
     }
     if environment in battery_protocol_environments:
         battery_protocol = payload.get("battery_protocol", "full")
-        protocols = BATTERY_STARTS if environment == FleetRun.environment else BATTERY_PROTOCOLS
+        protocols = FLEET_TRAINING_PROTOCOLS if environment == FleetRun.environment else BATTERY_PROTOCOLS
+        if environment == "multiple_layouts":
+            protocols = LAYOUT_BATTERY_PROTOCOLS
         if not isinstance(battery_protocol, str) or battery_protocol not in protocols:
             raise ValueError("Choose a starting-charge protocol supported by this environment.")
         config["battery_protocol"] = battery_protocol
@@ -179,11 +196,38 @@ def training_config(payload):
             config["charge_bucket"] = value
     if environment == "multiple_layouts" or "layout_training" in payload:
         config["layout_training"] = payload.get("layout_training", "original")
+    if "compact_observation" in payload:
+        value = payload["compact_observation"]
+        if type(value) is not bool or environment not in ("multiple_layouts", "shared_aisles", FleetRun.environment):
+            raise ValueError("Compact observations are available in V4–V6 as a true or false setting.")
+        if value:
+            config["compact_observation"] = True
+    if "select_fleet_checkpoint" in payload:
+        value = payload["select_fleet_checkpoint"]
+        if type(value) is not bool or environment != FleetRun.environment:
+            raise ValueError("Fleet development checkpoint selection is available in V6.")
+        if value:
+            config["select_fleet_checkpoint"] = True
+    if "select_layout_checkpoint" in payload:
+        value = payload["select_layout_checkpoint"]
+        if type(value) is not bool or environment != "multiple_layouts":
+            raise ValueError("Layout development checkpoint selection is available in V4.")
+        if value:
+            config["select_layout_checkpoint"] = True
+    if "factored_layout_ppo" in payload:
+        value = payload["factored_layout_ppo"]
+        if type(value) is not bool or environment != "multiple_layouts" or algorithm != "ppo":
+            raise ValueError("Factored layout preferences are available in V4 PPO.")
+        if value:
+            config["factored_layout_ppo"] = True
     for flag in ("local_peer_state", "individual_rewards"):
         if flag in payload:
             value = payload[flag]
-            if environment != FulfillmentRun.environment or algorithm not in TABULAR_DEFAULTS or type(value) is not bool:
-                raise ValueError(f"{flag} is available for V7 Q-learning and SARSA as a true or false setting.")
+            allowed = environment == FulfillmentRun.environment and algorithm in TABULAR_DEFAULTS
+            if flag == "individual_rewards":
+                allowed |= environment == FleetRun.environment
+            if not allowed or type(value) is not bool:
+                raise ValueError(f"Use a supported true or false value for {flag}.")
             if value:
                 config[flag] = True
     if "varied_shift_charge" in payload:

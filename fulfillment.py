@@ -29,7 +29,6 @@ CASES = tuple(product(RELEASES, PICK_BAYS))
 class ShiftRewardWeights(RewardWeights):
     queue_reward: float = 0
     return_reward: float = 0
-    charge_reward: float = 0
 
 
 SHIFT_REWARD_WEIGHTS = ShiftRewardWeights(delivery_reward=50.0, blocked_cost=0.0, failure_cost=50.0)
@@ -475,7 +474,7 @@ class FulfillmentRun(FleetRun):
     warehouse_type = FulfillmentWarehouse
     reward_weights = SHIFT_REWARD_WEIGHTS
     rewards = staticmethod(shift_rewards)
-    reward_terms = (*REWARD_TERMS, "Queue", "Return", "Charge")
+    reward_terms = (*REWARD_TERMS, "Queue", "Return")
 
     def __init__(self, *, local_peer_state=False, individual_rewards=False, varied_shift_charge=False,
                  sarsa_update_steps=1, factored_sarsa=False, select_v7_checkpoint=False, **settings):

@@ -52,6 +52,13 @@ const hasBattery = (environment) => environment === "charging_dock" || hasPackin
 const usesBatteryProtocol = (environment) => hasBattery(environment) || environment === "two_learning_robots";
 const usesChargeBands = (environment, algorithm) => hasBattery(environment) && algorithm !== "dqn";
 const usesLocalPeerState = (environment, algorithm) => hasShift(environment) && ["q_learning", "sarsa"].includes(algorithm);
+const usesCompactObservation = (environment) => hasLayouts(environment) || hasSharedAisles(environment)
+  || environment === "two_learning_robots";
+const usesOperationsPanels = (environment) => hasPacking(environment) || environment === "two_learning_robots";
+const usesGeneratedFloors = (protocol) => ["generated", "generated_offset"].includes(protocol);
+const usesVariedCharge = (environment) => hasBattery(environment) || environment === "two_learning_robots";
+const usesIndividualRewards = (environment, algorithm) => environment === "two_learning_robots"
+  || usesLocalPeerState(environment, algorithm);
 const usesSarsaUpdateSteps = (environment, algorithm) => hasShift(environment) && algorithm === "sarsa";
 const previewBattery = (protocol) => protocol === "low" ? "low" : "full";
 const selectedBatteryProtocols = new Map();
@@ -200,6 +207,7 @@ function archiveFloor(replay) {
   if (hasShift(runConfig.environment)) return world.fulfillment.floor;
   const layout = replay.result.layout;
   if (layout && world.floor_plans[layout]) return world.floor_plans[layout];
+  if (layout && world.generated_floors?.[layout]) return world.generated_floors[layout];
   return {
     name: "Original",
     cells: world.layout,
@@ -312,14 +320,31 @@ byId("sarsa-values").addEventListener("change", () => {
   showSarsaSettings(byId("environment").value, byId("algorithm").value);
 });
 
+function showLayoutCheckpoint(environment) {
+  const enabled = hasLayouts(environment) && usesGeneratedFloors(byId("layout-training").value);
+  byId("layout-checkpoint-setting").hidden = !enabled;
+  byId("layout-checkpoint").disabled = !enabled;
+}
+
+byId("layout-training").addEventListener("change", () => {
+  if (usesGeneratedFloors(byId("layout-training").value)) byId("compact-observation").value = "compact";
+  showLayoutCheckpoint(byId("environment").value);
+});
+
 function showHyperparameters() {
   const algorithm = byId("algorithm").value;
   const environment = byId("environment").value;
   const chargeBands = usesChargeBands(environment, algorithm);
   byId("charge-bucket-setting").hidden = !chargeBands;
   byId("charge-bucket").disabled = !chargeBands;
+  const compact = usesCompactObservation(environment);
+  byId("compact-observation-setting").hidden = !compact;
+  byId("compact-observation").disabled = !compact;
+  showLayoutCheckpoint(environment);
+  byId("layout-ppo-setting").hidden = !hasLayouts(environment) || algorithm !== "ppo";
   byId("local-peer-setting").hidden = !usesLocalPeerState(environment, algorithm);
-  byId("reward-assignment-setting").hidden = !usesLocalPeerState(environment, algorithm);
+  byId("reward-assignment-setting").hidden = !usesIndividualRewards(environment, algorithm);
+  byId("fleet-checkpoint-setting").hidden = environment !== "two_learning_robots";
   showSarsaSettings(environment, algorithm);
   const fleet = hasFleet(environment);
   const key = hyperparameterKey();
@@ -393,7 +418,12 @@ function showRewardWeights() {
   if (shift) {
     terms.push(["queue_reward", "Packing queue arrival reward", "Once when a picked order joins the packing queue."]);
     terms.push(["return_reward", "Return to charger reward", "Once when an AMR returns after staging an order."]);
+  }
+  if (hasBattery(environment) || fleet) {
     terms.push(["charge_reward", "Battery recharge reward", "Per unit of battery charge actually restored."]);
+  }
+  if (hasBattery(environment) || environment === "two_learning_robots") {
+    terms.push(["top_up_reward", "Battery top-up reward", "Per unit above the highest charge previously reached in the episode."]);
   }
   const edits = rewardWeightEdits.get(environment) ?? {};
   rewardWeightEdits.set(environment, edits);
@@ -427,7 +457,8 @@ function updateEnvironmentSettings() {
   byId("algorithm").value = selectedAlgorithms.get(environment) ?? defaultAlgorithm;
   const protocol = byId("battery-protocol");
   protocol.querySelector('option[value="mixed"]').disabled = !charging;
-  protocol.querySelector('option[value="varied"]').disabled = !charging;
+  protocol.querySelector('option[value="varied"]').disabled = !usesVariedCharge(environment);
+  protocol.querySelector('option[value="varied_low"]').disabled = !layouts;
   protocol.value = selectedBatteryProtocols.get(environment) ?? "full";
   if (usesBatteryProtocol(environment)) byId("charge-preview").value = previewBattery(protocol.value);
   updateEnvironmentNote(environment);
@@ -515,6 +546,7 @@ function refreshRunSummary() {
 function tuningKey(config) {
   return JSON.stringify([
     config.environment, config.algorithm, config.seed, config.episodes, config.battery_protocol, config.reward_weights,
+    config.compact_observation, config.individual_rewards, config.select_fleet_checkpoint,
   ]);
 }
 
@@ -1330,11 +1362,23 @@ function collectTrainingSettings() {
   if (usesChargeBands(config.environment, config.algorithm) && byId("charge-bucket").valueAsNumber) {
     config.charge_bucket = byId("charge-bucket").valueAsNumber;
   }
+  if (usesCompactObservation(config.environment) && byId("compact-observation").value === "compact") {
+    config.compact_observation = true;
+  }
+  if (usesGeneratedFloors(config.layout_training) && byId("layout-checkpoint").value === "development") {
+    config.select_layout_checkpoint = true;
+  }
+  if (hasLayouts(config.environment) && config.algorithm === "ppo" && byId("layout-ppo").value === "factored") {
+    config.factored_layout_ppo = true;
+  }
   if (usesLocalPeerState(config.environment, config.algorithm) && byId("local-peer-state").value === "adjacent") {
     config.local_peer_state = true;
   }
-  if (usesLocalPeerState(config.environment, config.algorithm) && byId("reward-assignment").value === "individual") {
+  if (usesIndividualRewards(config.environment, config.algorithm) && byId("reward-assignment").value === "individual") {
     config.individual_rewards = true;
+  }
+  if (config.environment === "two_learning_robots" && byId("fleet-checkpoint").value === "development") {
+    config.select_fleet_checkpoint = true;
   }
   if (hasShift(config.environment) && byId("shift-charge").value === "varied") config.varied_shift_charge = true;
   if (usesSarsaUpdateSteps(config.environment, config.algorithm)) {
@@ -1373,7 +1417,11 @@ byId("load-study-config").addEventListener("click", async () => {
       "environment", "algorithm", "seed", "episodes", "reward_weights", "round_trip", "training_protocol",
       ...hyperparameters.map(({ name }) => name),
     ]);
-    if (hasLayouts(config.environment)) supported.add("layout_training");
+    if (hasLayouts(config.environment)) {
+      supported.add("layout_training");
+      supported.add("select_layout_checkpoint");
+      if (config.algorithm === "ppo") supported.add("factored_layout_ppo");
+    }
     if (hasShift(config.environment)) supported.add("varied_shift_charge");
     if (usesSarsaUpdateSteps(config.environment, config.algorithm)) {
       supported.add("sarsa_update_steps");
@@ -1382,10 +1430,10 @@ byId("load-study-config").addEventListener("click", async () => {
     }
     if (usesBatteryProtocol(config.environment)) supported.add("battery_protocol");
     if (usesChargeBands(config.environment, config.algorithm)) supported.add("charge_bucket");
-    if (usesLocalPeerState(config.environment, config.algorithm)) {
-      supported.add("local_peer_state");
-      supported.add("individual_rewards");
-    }
+    if (usesCompactObservation(config.environment)) supported.add("compact_observation");
+    if (usesLocalPeerState(config.environment, config.algorithm)) supported.add("local_peer_state");
+    if (usesIndividualRewards(config.environment, config.algorithm)) supported.add("individual_rewards");
+    if (config.environment === "two_learning_robots") supported.add("select_fleet_checkpoint");
     if (hasBattery(config.environment) || hasFleet(config.environment)) supported.add("battery_capacity");
     const unknown = Object.keys(config).filter((name) => !supported.has(name));
     if (unknown.length) throw new Error(`Unsupported training settings: ${unknown.join(", ")}.`);
@@ -1394,7 +1442,9 @@ byId("load-study-config").addEventListener("click", async () => {
         throw new Error(`Invalid value for ${name}.`);
       }
     }
-    if (["mixed", "varied"].includes(config.battery_protocol) && !hasBattery(config.environment)) {
+    if (config.battery_protocol === "mixed" && !hasBattery(config.environment)
+      || config.battery_protocol === "varied" && !usesVariedCharge(config.environment)
+      || config.battery_protocol === "varied_low" && !hasLayouts(config.environment)) {
       throw new Error("This starting-charge protocol is unavailable in this environment.");
     }
     if (Object.hasOwn(config, "charge_bucket") && (!Number.isInteger(config.charge_bucket)
@@ -1404,8 +1454,25 @@ byId("load-study-config").addEventListener("click", async () => {
     if (Object.hasOwn(config, "local_peer_state") && typeof config.local_peer_state !== "boolean") {
       throw new Error("Invalid peer position setting.");
     }
+    if (Object.hasOwn(config, "compact_observation") && typeof config.compact_observation !== "boolean") {
+      throw new Error("Invalid policy observation setting.");
+    }
+    if (usesGeneratedFloors(config.layout_training) && !config.compact_observation) {
+      throw new Error("Generated training floors require the compact policy observation.");
+    }
+    if (Object.hasOwn(config, "select_layout_checkpoint") && (typeof config.select_layout_checkpoint !== "boolean"
+      || config.select_layout_checkpoint && !usesGeneratedFloors(config.layout_training))) {
+      throw new Error("Layout checkpoint selection requires generated training floors.");
+    }
+    if (Object.hasOwn(config, "factored_layout_ppo") && (typeof config.factored_layout_ppo !== "boolean"
+      || config.factored_layout_ppo && !config.compact_observation)) {
+      throw new Error("Factored layout preferences require the compact policy observation.");
+    }
     if (Object.hasOwn(config, "individual_rewards") && typeof config.individual_rewards !== "boolean") {
       throw new Error("Invalid reward assignment setting.");
+    }
+    if (Object.hasOwn(config, "select_fleet_checkpoint") && typeof config.select_fleet_checkpoint !== "boolean") {
+      throw new Error("Invalid fleet checkpoint setting.");
     }
     if (Object.hasOwn(config, "varied_shift_charge") && typeof config.varied_shift_charge !== "boolean") {
       throw new Error("Invalid training shift starting battery setting.");
@@ -1435,6 +1502,10 @@ byId("load-study-config").addEventListener("click", async () => {
     const unsupportedWeights = Object.keys(rewardWeights).filter((name) => !Object.hasOwn(rewardDefaults, name)
       || (name === "pickup_reward" && config.environment === "navigation" && rewardWeights[name] !== 0)
       || (name === "packing_reward" && ["navigation", "stocked_racks", "charging_dock"].includes(config.environment)
+        && rewardWeights[name] !== 0)
+      || (name === "charge_reward" && !hasBattery(config.environment) && !hasFleet(config.environment)
+        && rewardWeights[name] !== 0)
+      || (name === "top_up_reward" && !hasBattery(config.environment) && config.environment !== "two_learning_robots"
         && rewardWeights[name] !== 0));
     if (unsupportedWeights.length) throw new Error(`Unsupported reward weights: ${unsupportedWeights.join(", ")}.`);
     if (studyPanel !== undefined && !Array.from(panel.options).some((option) => option.value === studyPanel)) {
@@ -1442,6 +1513,15 @@ byId("load-study-config").addEventListener("click", async () => {
     }
     if (studyPanel?.startsWith("charging-") && config.environment !== "charging_dock") {
       throw new Error("The additional charging validation cases are available in V2.");
+    }
+    if (studyPanel?.startsWith("operations-") && !usesOperationsPanels(config.environment)) {
+      throw new Error("The operations study panels are available in V3–V6.");
+    }
+    if (studyPanel === "traffic-validation" && !hasSharedAisles(config.environment)) {
+      throw new Error("The reserved traffic validation cases are available in V5.");
+    }
+    if (["layout-validation", "offset-transfer"].includes(studyPanel) && !hasLayouts(config.environment)) {
+      throw new Error("The reserved layout validation cases are available in V4.");
     }
     if (input.provenance?.simulator_sha256 !== undefined) {
       const response = await fetch("/provenance.json");
@@ -1459,14 +1539,21 @@ byId("load-study-config").addEventListener("click", async () => {
     byId("episodes").value = config.episodes;
     byId("seed").value = config.seed;
     byId("charge-bucket").value = config.charge_bucket ?? 0;
+    byId("compact-observation").value = config.compact_observation ? "compact" : "standard";
     byId("local-peer-state").value = config.local_peer_state ? "adjacent" : "full";
     byId("reward-assignment").value = config.individual_rewards ? "individual" : "team";
+    byId("fleet-checkpoint").value = config.select_fleet_checkpoint ? "development" : "final";
     byId("shift-charge").value = config.varied_shift_charge ? "varied" : "full";
     byId("sarsa-values").value = config.factored_sarsa ? "factored" : "single";
     byId("v7-checkpoint").value = config.select_v7_checkpoint ? "development" : "final";
     byId("sarsa-update-steps").value = config.sarsa_update_steps ?? 1;
     showSarsaSettings(config.environment, config.algorithm);
-    if (hasLayouts(config.environment)) byId("layout-training").value = config.layout_training ?? "original";
+    if (hasLayouts(config.environment)) {
+      byId("layout-training").value = config.layout_training ?? "original";
+      byId("layout-checkpoint").value = config.select_layout_checkpoint ? "development" : "final";
+      byId("layout-ppo").value = config.factored_layout_ppo ? "factored" : "single";
+      showLayoutCheckpoint(config.environment);
+    }
     if (usesBatteryProtocol(config.environment)) {
       const battery = byId("battery-protocol");
       battery.value = config.battery_protocol ?? "full";
@@ -1481,9 +1568,13 @@ byId("load-study-config").addEventListener("click", async () => {
       }
     };
     loadNumbers(rewardWeightFields, {
-      pickup_reward: 0, packing_reward: 0, queue_reward: 0, return_reward: 0, charge_reward: 0, ...rewardWeights,
+      pickup_reward: 0, packing_reward: 0, queue_reward: 0, return_reward: 0, charge_reward: 0, top_up_reward: 0,
+      ...rewardWeights,
     });
-    loadNumbers(hyperparameterFields, config);
+    const importedParameters = config.algorithm === "ppo" && !hasFleet(config.environment)
+      ? { ...Object.fromEntries(hyperparameters.map(({ name, default: value }) => [name, value])), ...config }
+      : config;
+    loadNumbers(hyperparameterFields, importedParameters);
     if (!byId("episodes").validity.valid || !byId("seed").validity.valid) throw new Error("Check the episode count and seed.");
     if (studyPanel !== undefined) panel.value = studyPanel;
     feedback.textContent = `Loaded the settings for seed ${config.seed}. Start training to reproduce this policy.`;
@@ -1512,6 +1603,19 @@ setup.addEventListener("submit", async (event) => {
       option.hidden = runConfig.environment !== "charging_dock";
       if (option.hidden && panel.value === option.value) panel.value = "replication";
     }
+    for (const option of panel.querySelectorAll('option[value^="operations-"]')) {
+      option.hidden = !usesOperationsPanels(runConfig.environment);
+      if (option.hidden && panel.value === option.value) panel.value = "replication";
+    }
+    const trafficValidation = panel.querySelector('option[value="traffic-validation"]');
+    trafficValidation.hidden = !hasSharedAisles(runConfig.environment);
+    if (trafficValidation.hidden && panel.value === trafficValidation.value) panel.value = "replication";
+    const layoutValidation = panel.querySelector('option[value="layout-validation"]');
+    layoutValidation.hidden = !hasLayouts(runConfig.environment);
+    if (layoutValidation.hidden && panel.value === layoutValidation.value) panel.value = "replication";
+    const offsetTransfer = panel.querySelector('option[value="offset-transfer"]');
+    offsetTransfer.hidden = !hasLayouts(runConfig.environment);
+    if (offsetTransfer.hidden && panel.value === offsetTransfer.value) panel.value = "replication";
     const shiftDevelopment = panel.querySelector('option[value="shift-development"]');
     shiftDevelopment.hidden = !hasShift(runConfig.environment);
     if (shiftDevelopment.hidden && panel.value === shiftDevelopment.value) panel.value = "replication";
@@ -1687,7 +1791,8 @@ function configureFleetCases(environment) {
   const menu = byId("fleet-case");
   const shift = hasShift(environment);
   const cases = shift ? world.fulfillment.cases : world.fleet.cases.filter(([, firstCharge, secondCharge]) =>
-    firstCharge === runConfig.battery_protocol && secondCharge === runConfig.battery_protocol);
+    runConfig.battery_protocol === "varied"
+    || firstCharge === runConfig.battery_protocol && secondCharge === runConfig.battery_protocol);
   menu.replaceChildren(...cases.map(([first, second, third], index) => new Option(
     shift ? `${workloadLabels[first]} · ${second.toLowerCase()} first` : `AMR 1 ${first.toLowerCase()} · charge ${second} / ${third}`,
     index,
@@ -1726,6 +1831,7 @@ byId("replay").addEventListener("click", async () => {
     const shared = result.release_tick != null;
     const chargeScope = {
       low: "low-charge", full: "full-charge", mixed: "mixed-charge", varied: "standard high- and low-charge",
+      varied_low: "varied high- and mostly low-charge",
     }[runConfig.battery_protocol];
     const scope = shared ? `orders, ${chargeScope} starts, and release times`
       : result.battery_case ? `orders with ${chargeScope} starts`
@@ -1861,7 +1967,8 @@ byId("export").addEventListener("click", () => {
     }
   }
   const terms = ["Delivery", "Time", "Energy", "Blocked", "Failure", "Pickup", "Packing"];
-  if (hasShift(runConfig.environment)) terms.push("Queue", "Return", "Charge");
+  if (hasShift(runConfig.environment)) terms.push("Queue", "Return");
+  if (hasBattery(runConfig.environment) || hasFleet(runConfig.environment)) terms.push("Charge");
   const { reward_weights: rewardWeights, ...settings } = runConfig;
   const configKeys = [...Object.keys(settings), ...Object.keys(rewardWeights).map((weight) => `weight_${weight}`)];
   const headings = [...fields, ...terms.map((term) => `reward_${term.toLowerCase()}`), ...configKeys];
@@ -1903,7 +2010,10 @@ Promise.all([request("warehouse"), request("hyperparameters")]).then(([data, sch
   byId("episodes").max = data.max_episodes;
   byId("charge-bucket").max = data.charge_bucket_max;
   byId("sarsa-update-steps").max = data.sarsa_max_update_steps;
-  warehouseMap = new WarehouseMap(data);
+  warehouseMap = new WarehouseMap({
+    ...data,
+    floor_plans: { ...data.floor_plans, ...data.generated_floors },
+  });
   warehouseMap.resize(map);
   for (const key of document.querySelectorAll("[data-map-key]")) warehouseMap.drawLegend(key);
   hyperparameterSchema = schema;

@@ -1,9 +1,14 @@
 from itertools import product
+from json import dumps, loads
 from random import Random
 
+from agents import policy_snapshot, restore_policy
 from fleet import FLEET_CASES, FleetRun
 from fulfillment import CASES as SHIFT_CASES, CHECKPOINT_RELEASE_OFFSETS, SHIFT_TICKS, FulfillmentRun, shift_passed
-from warehouse import ENERGY_SCALE, HELD_OUT_LAYOUT, HORIZON, ORIGINAL_LAYOUT, PICK_BAYS, SCRIPT_RELEASE_TICKS, TrainingRun
+from warehouse import (
+    ENERGY_SCALE, HELD_OUT_LAYOUT, HORIZON, ORIGINAL_LAYOUT, PICK_BAYS, RESERVED_RELEASE_TICKS, SCRIPT_RELEASE_TICKS,
+    TRAFFIC_VALIDATION_TICKS, TRAINING_LAYOUTS, TRANSFER_LAYOUT, TrainingRun,
+)
 
 
 PHASES = dict(zip(
@@ -11,7 +16,9 @@ PHASES = dict(zip(
     (*TrainingRun.environments, FleetRun.environment, FulfillmentRun.environment),
 ))
 STUDY_PANELS = ("development", "initial", "replication", "charging-development", "charging-validation",
-                "shift-development")
+                "shift-development", "operations-development", "operations-confirmation", "operations-replication",
+                "traffic-validation", "layout-validation", "offset-transfer")
+OPERATIONS_PHASES = ("v3", "v4", "v5", "v6")
 
 
 def evaluation_panel(phase, split, replication=False):
@@ -35,13 +42,52 @@ def evaluation_panel(phase, split, replication=False):
     ]
 
 
+def operations_panel(phase, confirmation, replication=False):
+    if phase not in OPERATIONS_PHASES:
+        raise ValueError("The operations study panels are available in V3–V6.")
+    if phase == "v6":
+        if confirmation:
+            charge_pairs = ({"full": 43, "low": 14}, {"full": 47, "low": 18}) if replication else (
+                {"full": 41, "low": 11}, {"full": 49, "low": 17},
+            )
+            return [
+                {"fleet": case, "initial_charges": tuple(charges[category] for category in case[1:])}
+                for charges in charge_pairs
+                for case in FLEET_CASES if case[1] != case[2]
+            ]
+        return [
+            {"fleet": case, "initial_charges": tuple({"full": 44, "low": 16}[category] for category in case[1:])}
+            for case in FLEET_CASES
+        ]
+    if replication:
+        charges = {"full": (43, 47), "low": (14, 18)}
+    elif confirmation:
+        charges = {"full": (41, 49), "low": (11, 17)}
+    else:
+        charges = {"full": (44, 50), "low": (10, 16, 20)}
+    layouts = (HELD_OUT_LAYOUT,) if phase == "v4" and confirmation else (
+        TRAINING_LAYOUTS if phase == "v4" else (ORIGINAL_LAYOUT,)
+    )
+    releases = (None,)
+    if phase == "v5":
+        releases = SCRIPT_RELEASE_TICKS
+        if confirmation:
+            releases = RESERVED_RELEASE_TICKS[2:] if replication else RESERVED_RELEASE_TICKS[:2]
+    return [
+        {**case, "charge_override": charge, "layout": layout, "release_tick": release}
+        for case, layout, release in product(evaluation_panel(phase, "development"), layouts, releases)
+        for charge in charges[case["battery_case"]]
+    ]
+
+
 def frozen_result(phase, run, case, seed):
     if phase == "v7":
         result, frames = run.frozen_shift(tuple(case["shift"]), case["release_offset_after_tick_zero"], seed, trace=True)
         return {**result, "orders": frames[-1]["shift"]["orders"]}
     source = Random(seed)
     if phase == "v6":
-        result, frames = run._episode(tuple(case["fleet"]), learn=False, trace=True, random_source=source)
+        result, frames = run._episode(tuple(case["fleet"]), learn=False, trace=True, random_source=source,
+                                      charge_overrides=case.get("initial_charges"))
         return {**result, "depletions": sum(robot["outcome"] == "depleted" for robot in frames[-1]["fleet"])}
     world = run._warehouse(case["order"], case["battery_case"], case["layout"], case["release_tick"])
     if case["start"] is not None:
@@ -84,6 +130,27 @@ def evaluate_study_policy(environment, run, training_seed, panel):
             for case in evaluation_panel(phase, "development")
             for charge in charges[case["battery_case"]]
         ]
+    elif panel.startswith("operations-"):
+        scenarios = operations_panel(phase, panel != "operations-development", panel == "operations-replication")
+    elif panel == "traffic-validation":
+        if phase != "v5":
+            raise ValueError("The reserved traffic validation cases are available in V5.")
+        charges = {"low": (13, 19), "full": (45, 48)}
+        scenarios = [
+            {**case, "release_tick": release, "charge_override": charge}
+            for case, release in product(evaluation_panel(phase, "development"), TRAFFIC_VALIDATION_TICKS)
+            for charge in charges[case["battery_case"]]
+        ]
+    elif panel in ("layout-validation", "offset-transfer"):
+        if phase != "v4":
+            raise ValueError("The reserved layout validation cases are available in V4.")
+        charges = {"low": (13, 19), "full": (45, 48)}
+        layouts = (HELD_OUT_LAYOUT, TRANSFER_LAYOUT) if panel == "offset-transfer" else (HELD_OUT_LAYOUT,)
+        scenarios = [
+            {**case, "layout": layout, "charge_override": charge}
+            for layout, case in product(layouts, evaluation_panel(phase, "development"))
+            for charge in charges[case["battery_case"]]
+        ]
     elif panel == "shift-development":
         if phase != "v7":
             raise ValueError("The shifted development schedules are available in V7.")
@@ -101,6 +168,23 @@ def evaluate_study_policy(environment, run, training_seed, panel):
                            result=result, **score_trial(phase, result)))
     evaluation = {"phase": phase, "panel": panel, "training_seed": training_seed,
                   "trials": trials, "passes": sum(trial["passed"] for trial in trials)}
-    if phase == "v7" and run.selected_episode is not None:
+    if run.selected_episode is not None:
         evaluation["checkpoint_episode"] = run.selected_episode
     return evaluation
+
+
+def consider_operations_checkpoint(environment, run, models, episode):
+    evaluation = evaluate_study_policy(environment, run, run.seed, "operations-development")
+    trials = evaluation["trials"]
+    if evaluation["phase"] == "v4":
+        trials = [trial for trial in trials if trial["scenario"]["layout"] == "parallel"]
+    metrics = (("passed", 1), ("orders_completed", 1), ("depletions", -1),
+               ("cost_ticks", -1), ("energy", -1), ("denials", -1))
+    rank = tuple(sign * sum(trial[metric] for trial in trials) for metric, sign in metrics)
+    if run.operations_checkpoint is None or rank > run.operations_checkpoint[0]:
+        run.operations_checkpoint = rank, dumps([policy_snapshot(model) for model in models], allow_nan=False)
+        run.selected_episode = episode
+    if episode == run.total:
+        for model, snapshot in zip(models, loads(run.operations_checkpoint[1])):
+            restore_policy(model, snapshot)
+        run.operations_checkpoint = None

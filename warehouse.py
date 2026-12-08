@@ -4,7 +4,7 @@ from dataclasses import dataclass, replace
 from functools import cache
 from random import Random
 
-from agents import ActorCritic, DQN, PPO, Reinforce, TabularTD, collect_episode, exploration_rate
+from agents import ActorCritic, DQN, FactoredLayoutPPO, PPO, PPOSettings, Reinforce, TabularTD, collect_episode, exploration_rate
 
 
 LAYOUT = (
@@ -30,6 +30,7 @@ BATTERY_CAPACITY = 50 * ENERGY_SCALE
 CHARGE_RATE = ENERGY_SCALE
 BATTERY_STARTS = {"full": BATTERY_CAPACITY, "low": 12 * ENERGY_SCALE}
 BATTERY_PROTOCOLS = {"full": ("full",), "low": ("low",), "mixed": tuple(BATTERY_STARTS), "varied": tuple(BATTERY_STARTS)}
+LAYOUT_BATTERY_PROTOCOLS = {**BATTERY_PROTOCOLS, "varied_low": ("full", "low", "low", "low")}
 VARIED_START_CHARGES = {"full": (40, 44, 46, 50), "low": (10, 12, 16, 20)}
 CHARGE_BUCKET_MAX = 25
 PICK_BAYS = {
@@ -40,6 +41,7 @@ ACTIONS = ("Up", "Right", "Down", "Left", "Wait")
 MOVES = ((0, -1), (1, 0), (0, 1), (-1, 0), (0, 0))
 WAIT = ACTIONS.index("Wait")
 HORIZON = 100
+OPERATIONS_CHECKPOINT_INTERVAL = 750
 GAMMA = 0.98
 EXPLORATION_DEFAULTS = {"epsilon_min": 0.05, "decay_fraction": 0.8}
 TABULAR_DEFAULTS = {
@@ -48,12 +50,16 @@ TABULAR_DEFAULTS = {
 }
 SUCCESS_OUTCOMES = ("delivered", "returned")
 FAILURE_OUTCOMES = ("depleted", "timeout")
-REWARD_TERMS = ("Delivery", "Time", "Energy", "Blocked", "Failure", "Pickup", "Packing")
+REWARD_TERMS = ("Delivery", "Time", "Energy", "Blocked", "Failure", "Pickup", "Packing", "Charge")
 ORIGINAL_LAYOUT = "original"
 TRAINING_LAYOUTS = (ORIGINAL_LAYOUT, "parallel")
 HELD_OUT_LAYOUT = "cross_aisle"
+TRANSFER_LAYOUT = "offset_transfer"
+GENERATED_LAYOUT_PROTOCOLS = ("generated", "generated_offset")
 LAYOUT_PROGRESS_LIMIT = 25
 SCRIPT_RELEASE_TICKS = (7, 10)
+RESERVED_RELEASE_TICKS = (8, 11, 6, 12)
+TRAFFIC_VALIDATION_TICKS = (5, 13)
 REPLENISHMENT_ROUTE = ((4, 4), (4, 5), (5, 5), (5, 6), (5, 6), (5, 5), (4, 5), (4, 4))
 REPLENISHMENT_STEP = 4
 
@@ -67,6 +73,8 @@ class RewardWeights:
     failure_cost: float = 100.0
     pickup_reward: float = 0.0
     packing_reward: float = 0.0
+    charge_reward: float = 0.0
+    top_up_reward: float = 0.0
 
 
 NAVIGATION_REWARD_WEIGHTS = RewardWeights()
@@ -102,6 +110,14 @@ FLOOR_PLANS = {
     ),
 }
 
+TRANSFER_FLOOR = FloorPlan(
+    "Offset transfer floor",
+    (
+        "##########", "##########", "#........#", "#.####.#.#", "#.####.###",
+        "#........#", "#.##.###.#", "#S##.###.#", "#.......D#", "##########",
+    ),
+    (1, 7), (8, 8), (7, 8), {"CARTON": ("A", (4, 5)), "REFILL": ("B", (6, 5))},
+)
 
 def walkable(cell, layout=LAYOUT):
     column, row = cell
@@ -111,6 +127,11 @@ def walkable(cell, layout=LAYOUT):
 def move_target(position, action):
     horizontal, vertical = MOVES[action]
     return position[0] + horizontal, position[1] + vertical
+
+
+def nearby_offset(position, peer):
+    horizontal, vertical = (other - own for own, other in zip(position, peer))
+    return (horizontal, vertical) if abs(horizontal) + abs(vertical) <= 2 else None
 
 
 def legal_moves(layout):
@@ -127,6 +148,61 @@ def legal_moves(layout):
 
 FLOOR_ACTIONS = {layout: legal_moves(plan.cells) for layout, plan in FLOOR_PLANS.items()}
 VALID_ACTIONS = FLOOR_ACTIONS[ORIGINAL_LAYOUT]
+
+
+@cache
+def generated_layouts():
+    source = Random(789572)
+    catalog = {}
+    for index in range(96):
+        rows = set(source.sample(range(1, 9), source.choice((2, 3, 4))))
+        columns = set(source.sample(range(1, 9), source.choice((2, 3, 4))))
+        cells = tuple(
+            "".join(
+                "." if 0 < column < 9 and 0 < row < 9 and (row in rows or column in columns) else "#"
+                for column in range(10)
+            )
+            for row in range(10)
+        )
+        actions = legal_moves(cells)
+        start, dock, pack, carton, refill = source.sample(list(actions), 5)
+        floor = FloorPlan(f"Generated training floor {index + 1}", cells, start, dock, pack,
+                          {"CARTON": ("A", carton), "REFILL": ("B", refill)})
+        catalog[f"generated-{index}"] = floor, actions
+    return catalog
+
+
+@cache
+def offset_training_layouts():
+    source = Random(203501)
+    catalog = dict(list(generated_layouts().items())[:32])
+    reserved = {
+        tuple(tuple(cell != "#" for cell in row) for row in floor.cells)
+        for floor in (FLOOR_PLANS[HELD_OUT_LAYOUT], TRANSFER_FLOOR)
+    }
+    for index in range(128):
+        while True:
+            top, middle, bottom = source.choice((1, 2)), source.choice((3, 4, 5)), source.choice((7, 8))
+            upper, lower = source.sample(range(2, 8), 2)
+            points = {(column, row) for row in (top, middle, bottom) for column in range(1, 9)}
+            points.update((column, row) for column in (1, 8) for row in range(top, bottom + 1))
+            points.update((upper, row) for row in range(top, middle + 1))
+            points.update((lower, row) for row in range(middle, bottom + 1))
+            mirrored = source.choice((True, False))
+            cells = tuple("".join("." if (column, row) in points else "#" for column in range(10))
+                          for row in range(10))
+            if mirrored:
+                cells = tuple(row[::-1] for row in cells)
+            if tuple(tuple(cell != "#" for cell in row) for row in cells) not in reserved:
+                break
+        start = (8 if mirrored else 1, source.randrange(middle + 1, bottom))
+        dock = (1 if mirrored else 8, bottom)
+        pack = (source.choice((2, 3)) if mirrored else source.choice((6, 7)), bottom)
+        carton, refill = ((column, middle) for column in source.sample(range(2, 8), 2))
+        floor = FloorPlan(f"Offset training floor {index + 1}", cells, start, dock, pack,
+                          {"CARTON": ("A", carton), "REFILL": ("B", refill)})
+        catalog[f"offset-training-{index}"] = floor, legal_moves(cells)
+    return catalog
 
 
 @cache
@@ -153,6 +229,7 @@ class Transition:
     charged: int = 0
     picked_up: bool = False
     packed: bool = False
+    top_up: int = 0
 
 
 @dataclass(frozen=True)
@@ -168,15 +245,25 @@ class PolicyObservation:
     features: tuple
     actions: tuple
     key: tuple
+    motion_actions: tuple = ()
 
 
 class Warehouse:
     def __init__(self, *, round_trip=None, order=None, battery_case=None, packing=False,
                  layout=ORIGINAL_LAYOUT):
-        if not isinstance(layout, str) or layout not in FLOOR_PLANS:
+        if not isinstance(layout, str):
             raise ValueError("Choose a supported floor plan.")
+        if layout in FLOOR_PLANS:
+            self.floor, self.legal_actions = FLOOR_PLANS[layout], FLOOR_ACTIONS[layout]
+        else:
+            floor = (TRANSFER_FLOOR, legal_moves(TRANSFER_FLOOR.cells)) if layout == TRANSFER_LAYOUT else (
+                offset_training_layouts().get(layout) if layout.startswith("offset-training-")
+                else generated_layouts().get(layout)
+            )
+            if floor is None:
+                raise ValueError("Choose a supported floor plan.")
+            self.floor, self.legal_actions = floor
         self.layout = layout
-        self.floor = FLOOR_PLANS[layout]
         if order is not None and order not in self.floor.pick_bays:
             raise ValueError("Choose an item stocked at a pick bay.")
         if battery_case is not None and battery_case not in BATTERY_STARTS:
@@ -199,6 +286,7 @@ class Warehouse:
         self.battery_capacity = BATTERY_CAPACITY
         self.initial_charge = BATTERY_STARTS.get(battery_case)
         self.charge = self.initial_charge
+        self.peak_charge = self.initial_charge
         self.charge_ticks = 0
         self.charge_added = 0
 
@@ -214,7 +302,7 @@ class Warehouse:
         return navigation
 
     def policy_observation(self, charge_bucket=0):
-        actions = FLOOR_ACTIONS[self.layout][self.position]
+        actions = self.legal_actions[self.position]
         pickup = self.floor.pick_bays[self.order][1] if self.order is not None else self.floor.dock
         features = (
             *(coordinate / 9 for coordinate in self.position),
@@ -234,6 +322,31 @@ class Warehouse:
             charge_index = 6 if self.packing else 5
             state = (*state[:charge_index], self.charge // charge_bucket, *state[charge_index + 1:])
         return PolicyObservation(features, actions, (self.layout, self.position, *state[2:]))
+
+    def relative_policy_observation(self, charge_bucket):
+        legal_actions = self.legal_actions[self.position]
+        stage = 0 if self.cargo is None else 1 if self.pack_tick is None else 2
+        target = (self.floor.pick_bays[self.order][1], self.floor.packing_station, self.floor.dock)[stage]
+        target_delta = tuple(goal - current for goal, current in zip(target, self.position))
+        horizontal_sign, vertical_sign = (-1 if delta < 0 else 1 for delta in target_delta)
+        motion_actions = tuple(MOVES.index((horizontal * horizontal_sign, vertical * vertical_sign))
+                               for horizontal, vertical in MOVES)
+        actions = tuple(action for action, motion in enumerate(motion_actions) if motion in legal_actions)
+        home_delta = ((self.floor.start[0] - self.position[0]) * horizontal_sign,
+                      (self.floor.start[1] - self.position[1]) * vertical_sign)
+        charge = self.charge // charge_bucket
+        at_charger = self.position == self.floor.start
+        distance = tuple(abs(delta) for delta in target_delta)
+        group = tuple(min(delta, 3) for delta in distance)
+        service = stage if group == (0, 0) else stage == 2
+        features = (
+            *(value / 9 for value in (*distance, *home_delta)),
+            *(float(stage == index) for index in range(3)),
+            self.charge / self.battery_capacity,
+            float(at_charger),
+            *(float(action in actions) for action in range(len(ACTIONS))),
+        )
+        return PolicyObservation(features, actions, (group, service, charge, at_charger), motion_actions)
 
     def layout_observation(self):
         waypoints = []
@@ -317,16 +430,21 @@ class Warehouse:
 
     def _step(self, action, *, denied=False):
         candidate = move_target(self.position, action)
-        blocked = action not in FLOOR_ACTIONS[self.layout][self.position]
+        blocked = action not in self.legal_actions[self.position]
         energy = IDLE_ENERGY if blocked or denied or action == WAIT else MOVE_ENERGY
         charging = self.charge is not None and self.position == self.floor.start and action == WAIT
         powered = self.charge is None or charging or self.charge >= energy
+        if self.tick == 0:
+            self.peak_charge = self.charge
         if not blocked and not denied and powered:
             self.position = candidate
         charged = 0
+        top_up = 0
         if charging:
             charged = min(CHARGE_RATE, self.battery_capacity - self.charge)
             self.charge += charged
+            top_up = max(0, self.charge - self.peak_charge)
+            self.peak_charge += top_up
             self.charge_ticks += charged > 0
             self.charge_added += charged
         elif self.charge is not None:
@@ -355,7 +473,7 @@ class Warehouse:
             self.outcome = "timeout"
 
         return Transition(action, blocked, energy / ENERGY_SCALE, self.outcome, charged,
-                          self.pickup_tick == self.tick, self.pack_tick == self.tick)
+                          self.pickup_tick == self.tick, self.pack_tick == self.tick, top_up)
 
 
 @dataclass(frozen=True)
@@ -379,7 +497,9 @@ def resolve_aisle_moves(primary, scripted, primary_target, scripted_target):
 
 class SharedWarehouse(Warehouse):
     def __init__(self, order, battery_case, release_tick):
-        if type(release_tick) is not int or release_tick not in SCRIPT_RELEASE_TICKS:
+        if type(release_tick) is not int or release_tick not in (
+            *SCRIPT_RELEASE_TICKS, *RESERVED_RELEASE_TICKS, *TRAFFIC_VALIDATION_TICKS,
+        ):
             raise ValueError("Choose a supported replenishment release tick.")
         if battery_case is None:
             raise ValueError("Shared aisles requires a starting charge.")
@@ -415,8 +535,14 @@ class SharedWarehouse(Warehouse):
         primary_target = move_target(self.position, action) if can_move else self.position
         return resolve_aisle_moves(self.position, self.scripted_robot, primary_target, scripted_target)
 
-    def policy_observation(self, charge_bucket=0):
+    def policy_observation(self, charge_bucket=0, compact=False):
         observation = super().policy_observation(charge_bucket)
+        if compact:
+            peer = nearby_offset(self.position, self.scripted_robot)
+            active = peer is not None and not self.script_parked and self.tick >= self.release_tick
+            horizontal, vertical = peer or (0, 0)
+            features = (*observation.features, horizontal / 2, vertical / 2, float(peer is not None), float(active))
+            return PolicyObservation(features, observation.actions, (*observation.key[:-2], peer, active))
         features = (
             *observation.features,
             *(coordinate / 9 for coordinate in self.scripted_robot),
@@ -493,6 +619,8 @@ def score(event, weights=NAVIGATION_REWARD_WEIGHTS):
         "Failure": -weights.failure_cost if event.outcome in FAILURE_OUTCOMES else 0.0,
         "Pickup": weights.pickup_reward if event.picked_up else 0.0,
         "Packing": weights.packing_reward if event.packed else 0.0,
+        "Charge": weights.charge_reward * (event.charged / ENERGY_SCALE)
+        + weights.top_up_reward * (event.top_up / ENERGY_SCALE),
     }
 
 
@@ -589,25 +717,49 @@ class TrainingRun:
     def __init__(self, *, episodes, seed, algorithm, round_trip=None,
                  environment="navigation", warm_start=False, alpha=None, gamma=None, epsilon_min=None,
                  decay_fraction=None, initial_q=None, packing_practice=False, layout_training="original",
-                 battery_protocol="full", charge_bucket=0, reward_weights=None, _legacy_policy=False):
+                 battery_protocol="full", charge_bucket=0, reward_weights=None, compact_observation=False,
+                 select_layout_checkpoint=False, factored_layout_ppo=False, actor_learning_rate=None, critic_learning_rate=None,
+                 gae_lambda=None, clip_ratio=None, epochs=None,
+                 _legacy_policy=False):
         if environment not in self.environments:
             raise ValueError("Choose a supported warehouse environment.")
         if not isinstance(algorithm, str) or algorithm not in AGENTS:
             raise ValueError("Choose a supported single-robot algorithm.")
         self.multiple_layouts = environment == "multiple_layouts"
         self.shared_aisles = environment == "shared_aisles"
+        if type(compact_observation) is not bool or (compact_observation and not (
+            self.multiple_layouts or self.shared_aisles
+        )):
+            raise ValueError("Compact observations are available in Multiple layouts and Shared aisles.")
+        self.compact_observation = compact_observation and not _legacy_policy
+        if type(select_layout_checkpoint) is not bool or (
+            select_layout_checkpoint and (not self.multiple_layouts or layout_training not in GENERATED_LAYOUT_PROTOCOLS)
+        ):
+            raise ValueError("Layout checkpoint selection requires generated training floors.")
+        self.select_layout_checkpoint = select_layout_checkpoint
+        if type(factored_layout_ppo) is not bool or (
+            factored_layout_ppo and (not self.multiple_layouts or not self.compact_observation or algorithm != "ppo")
+        ):
+            raise ValueError("Factored layout preferences require V4 PPO with the compact policy observation.")
+        self.selected_episode = None
+        self.operations_checkpoint = None
         self.legacy_policy = _legacy_policy
         self.uses_layout_observation = _legacy_policy and environment != "navigation" and algorithm == "dqn"
         navigation = environment == "navigation"
         if round_trip is not None and (type(round_trip) is not bool or (round_trip and not navigation)):
             raise ValueError("Only navigation supports a return home.")
-        if layout_training not in ("original", "mixed") or (layout_training == "mixed" and not self.multiple_layouts):
-            raise ValueError("Mixed-layout training is available in Multiple layouts.")
+        if layout_training not in ("original", "mixed", *GENERATED_LAYOUT_PROTOCOLS) or (
+            layout_training != "original" and not self.multiple_layouts
+        ):
+            raise ValueError("Multiple training floors are available in Multiple layouts.")
+        if layout_training in GENERATED_LAYOUT_PROTOCOLS and not self.compact_observation:
+            raise ValueError("Generated training floors require the compact policy observation.")
         self.packing = environment == "pack_and_stage" or self.multiple_layouts or self.shared_aisles
         if packing_practice and environment != "pack_and_stage":
             raise ValueError("Packing practice applies to the Pack and stage environment.")
         battery_enabled = (self.packing or environment == "charging_dock") and not packing_practice
-        if not isinstance(battery_protocol, str) or battery_protocol not in BATTERY_PROTOCOLS:
+        battery_protocols = LAYOUT_BATTERY_PROTOCOLS if self.multiple_layouts else BATTERY_PROTOCOLS
+        if not isinstance(battery_protocol, str) or battery_protocol not in battery_protocols:
             raise ValueError("Choose a supported starting-charge protocol.")
         if not battery_enabled and battery_protocol != "full":
             raise ValueError("Low-charge trials require a battery-enabled environment.")
@@ -626,14 +778,18 @@ class TrainingRun:
         self.random = Random(seed)
         self.order_choices = tuple(PICK_BAYS) if environment != "navigation" else (None,)
         self.orders = Random(seed ^ 0xA11D)
-        self.battery_choices = BATTERY_PROTOCOLS[battery_protocol] if battery_enabled else (None,)
-        self.varied_charge = battery_protocol == "varied"
+        self.battery_choices = battery_protocols[battery_protocol] if battery_enabled else (None,)
+        self.varied_charge = battery_protocol in ("varied", "varied_low")
         self.charge_bucket = charge_bucket * ENERGY_SCALE
         self.batteries = Random(seed ^ 0xBA77)
         self.layouts = Random(seed ^ 0xF100)
         self.releases = Random(seed ^ 0xA152)
         self.release_choices = SCRIPT_RELEASE_TICKS if self.shared_aisles else (None,)
         self.training_layouts = TRAINING_LAYOUTS if layout_training == "mixed" else (ORIGINAL_LAYOUT,)
+        if layout_training == "generated":
+            self.training_layouts = (*generated_layouts(), *((ORIGINAL_LAYOUT,) * 20))
+        elif layout_training == "generated_offset":
+            self.training_layouts = (*offset_training_layouts(), *((ORIGINAL_LAYOUT,) * 20))
         defaults = TABULAR_DEFAULTS.get(algorithm, EXPLORATION_DEFAULTS)
         self.epsilon_min = defaults["epsilon_min"] if epsilon_min is None else epsilon_min
         self.decay_fraction = defaults["decay_fraction"] if decay_fraction is None else decay_fraction
@@ -655,6 +811,12 @@ class TrainingRun:
                 defaults["initial_q"] if initial_q is None else initial_q,
                 valid_actions if self.legacy_policy else None,
             )
+        elif algorithm == "ppo":
+            options = dict(actor_learning_rate=actor_learning_rate, critic_learning_rate=critic_learning_rate,
+                           gamma=gamma, gae_lambda=gae_lambda, clip_ratio=clip_ratio, epochs=epochs)
+            ppo = replace(PPOSettings(), **{name: value for name, value in options.items() if value is not None})
+            policy = FactoredLayoutPPO if factored_layout_ppo else PPO
+            self.agent = policy(len(ACTIONS), ppo.gamma, seed, ppo)
         else:
             self.agent = AGENTS[algorithm](seed, self.round_trip)
         self.history = []
@@ -665,6 +827,10 @@ class TrainingRun:
 
     def _observation(self, environment):
         if not self.legacy_policy:
+            if self.compact_observation and self.multiple_layouts:
+                return environment.relative_policy_observation(self.charge_bucket or 1)
+            if self.compact_observation and self.shared_aisles:
+                return environment.policy_observation(self.charge_bucket, compact=True)
             return environment.policy_observation(self.charge_bucket)
         if self.uses_layout_observation:
             return environment.layout_observation()
@@ -687,7 +853,8 @@ class TrainingRun:
         action = self.agent.select(state, epsilon, random_source, learn)
         energy = blocked = waits = 0
         while environment.outcome == "running":
-            event = environment.step(action)
+            motion = state.motion_actions[action] if self.compact_observation and self.multiple_layouts else action
+            event = environment.step(motion)
             rewards = score(event, self.reward_weights)
             energy += event.energy
             blocked += event.blocked
@@ -760,6 +927,12 @@ class TrainingRun:
             result.update(episode=episode, epsilon=round(epsilon, 3) if epsilon is not None else None)
             self.history.append(result)
             batch.append(result)
+            if self.select_layout_checkpoint and (
+                episode == self.total or episode * 2 >= self.total and episode % OPERATIONS_CHECKPOINT_INTERVAL == 0
+            ):
+                from study_evaluation import consider_operations_checkpoint
+
+                consider_operations_checkpoint("multiple_layouts", self, (self.agent,), episode)
         return {"episodes": batch, "frames": frames, "complete": len(self.history) == self.total}
 
     def replay(self, *, order=None, battery_case=None, trace=True, layout=ORIGINAL_LAYOUT, release_tick=None):
@@ -769,6 +942,8 @@ class TrainingRun:
         return {"result": result, "frames": frames}
 
     def evaluation_steps(self, *, order=None, battery_case=None, trace=True, layout=ORIGINAL_LAYOUT, release_tick=None):
+        if not isinstance(layout, str) or layout not in FLOOR_PLANS:
+            raise ValueError("Choose a supported evaluation floor.")
         if layout != ORIGINAL_LAYOUT and not self.multiple_layouts:
             raise ValueError("This run uses the original floor plan.")
         random_source = Random(self.seed ^ 0x5EED)

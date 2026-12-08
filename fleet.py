@@ -8,8 +8,10 @@ from random import Random
 from agents import DQN, FLEET_ACTION_PRIOR, FleetPPO, FleetPPOSettings, collect_episode, exploration_rate
 from warehouse import (
     ACTIONS, AGENTS, BATTERY_CAPACITY, BATTERY_STARTS, CHARGE_RATE, ENERGY_SCALE, EXPLORATION_DEFAULTS, GAMMA, HORIZON,
-    FAILURE_OUTCOMES, MOVE_ENERGY, ORIGINAL_LAYOUT, PICK_BAYS, REPLENISHMENT_ROUTE, REWARD_TERMS, START,
-    TABULAR_DEFAULTS, VALID_ACTIONS, WAIT, RewardWeights, Warehouse, distances_to, move_target, resolve_aisle_moves, score,
+    FAILURE_OUTCOMES, MOVE_ENERGY, OPERATIONS_CHECKPOINT_INTERVAL, ORIGINAL_LAYOUT, PICK_BAYS, REPLENISHMENT_ROUTE,
+    REWARD_TERMS, START,
+    TABULAR_DEFAULTS, VALID_ACTIONS, VARIED_START_CHARGES, WAIT, RewardWeights, Warehouse, distances_to, move_target,
+    nearby_offset, resolve_aisle_moves, score,
 )
 
 
@@ -19,6 +21,7 @@ FLEET_CHARGERS = (START, REPLENISHMENT_ROUTE[0])
 FLEET_CASES = tuple(product(PICK_BAYS, BATTERY_STARTS, BATTERY_STARTS))
 FLEET_STANDARD_CASES = tuple((order, "full", "full") for order in PICK_BAYS)
 FLEET_LOW_CHARGE_CASES = tuple((order, "low", "low") for order in PICK_BAYS)
+FLEET_TRAINING_PROTOCOLS = {"full": FLEET_STANDARD_CASES, "low": FLEET_LOW_CHARGE_CASES, "varied": FLEET_CASES}
 FLEET_REWARD_WEIGHTS = RewardWeights(delivery_reward=50.0)
 
 
@@ -144,18 +147,23 @@ class FleetWarehouse:
             observations.append(FleetObservation(base.actions, tuple(features), value_features, base.remaining_steps, key))
         return tuple(observations)
 
-    def policy_observations(self):
+    def policy_observations(self, *, compact=False, tabular=False):
         observations = []
         for robot, peer in (self.robots, self.robots[::-1]):
             target = robot.floor.pick_bays[robot.order][1] if robot.cargo is None else (
                 robot.floor.packing_station if robot.pack_tick is None else robot.floor.dock
             )
+            peer_position = peer.position
+            observed_peer = peer_position
+            if compact:
+                observed_peer = nearby_offset(robot.position, peer_position) if peer.outcome == "running" else None
+                peer_position = observed_peer or (0, 0)
             observations.append(policy_observation(
-                available_actions(robot), position=robot.position, peer=peer.position, target=target,
+                available_actions(robot), position=robot.position, peer=peer_position, target=target,
                 home=robot.floor.start, charge=robot.charge, carrying=robot.cargo is not None,
                 packed=robot.pack_tick is not None, remaining=(HORIZON - self.tick) / HORIZON,
-                key=(robot.position, peer.position, target, robot.charge // (5 * ENERGY_SCALE)),
-                active=robot.outcome == "running",
+                key=(robot.position, observed_peer, target, robot.charge // (5 * ENERGY_SCALE)),
+                active=robot.outcome == "running", tabular=tabular,
             ))
         return tuple(observations)
 
@@ -275,17 +283,33 @@ class FleetRun:
     def __init__(self, *, episodes, seed, algorithm, environment,
                  round_trip=False, warm_start=False, layout_training="original",
                  alpha=None, gamma=None, epsilon_min=None, decay_fraction=None, initial_q=None,
-                 battery_protocol="full", reward_weights=None, _legacy_policy=False, **ppo_settings):
+                 battery_protocol="full", reward_weights=None, compact_observation=False, individual_rewards=False,
+                 select_fleet_checkpoint=False, _legacy_policy=False,
+                 **ppo_settings):
         if (environment, round_trip, warm_start, layout_training) != (self.environment, False, False, "original"):
             raise ValueError("Fleet training uses the original floor and starts from scratch.")
         if not isinstance(algorithm, str) or (algorithm not in AGENTS and algorithm not in FLEET_PPO_ALGORITHMS):
             raise ValueError("Choose a supported fleet algorithm.")
         if self.environment == "two_learning_robots":
-            if not isinstance(battery_protocol, str) or battery_protocol not in BATTERY_STARTS:
+            if not isinstance(battery_protocol, str) or battery_protocol not in FLEET_TRAINING_PROTOCOLS:
                 raise ValueError("Choose a supported starting-charge protocol.")
-            self.cases = FLEET_LOW_CHARGE_CASES if battery_protocol == "low" else FLEET_STANDARD_CASES
+            self.cases = FLEET_TRAINING_PROTOCOLS[battery_protocol]
         elif battery_protocol != "full":
             raise ValueError("Low-charge trials are unavailable during continuous fulfillment.")
+        if type(compact_observation) is not bool or (compact_observation and self.environment != FleetRun.environment):
+            raise ValueError("Compact observations are available in Two learning robots.")
+        if type(individual_rewards) is not bool or (individual_rewards and self.environment != FleetRun.environment):
+            raise ValueError("Individual rewards are available in Two learning robots.")
+        if type(select_fleet_checkpoint) is not bool or (select_fleet_checkpoint and self.environment != FleetRun.environment):
+            raise ValueError("Fleet development checkpoint selection is available in Two learning robots.")
+        self.select_fleet_checkpoint = select_fleet_checkpoint
+        self.operations_checkpoint = None
+        if self.environment == FleetRun.environment:
+            self.individual_rewards = individual_rewards
+            self.selected_episode = None
+        self.compact_observation = compact_observation
+        self.varied_charge = battery_protocol == "varied"
+        self.batteries = Random(seed ^ 0xBA77)
         self.total = episodes
         self.seed = seed
         if reward_weights is not None:
@@ -339,18 +363,28 @@ class FleetRun:
         return AGENTS[self.algorithm](seed, False)
 
     def _observations(self, warehouse):
-        return warehouse.observe() if self.legacy_policy else warehouse.policy_observations()
+        if self.legacy_policy:
+            return warehouse.observe()
+        if self.environment != FleetRun.environment:
+            return warehouse.policy_observations()
+        return warehouse.policy_observations(compact=self.compact_observation, tabular=self.algorithm in TABULAR_DEFAULTS)
 
-    def _episode(self, case, *, learn, trace, random_source=None):
-        return collect_episode(self._episode_steps(case, learn=learn, trace=trace, random_source=random_source), trace)
+    def _episode(self, case, *, learn, trace, random_source=None, charge_overrides=None):
+        return collect_episode(self._episode_steps(case, learn=learn, trace=trace, random_source=random_source,
+                                                   charge_overrides=charge_overrides), trace)
 
     def _warehouse_for_episode(self, case, learn):
         return self.warehouse_type(*case)
 
-    def _episode_steps(self, case, *, learn, trace, random_source=None):
+    def _episode_steps(self, case, *, learn, trace, random_source=None, charge_overrides=None):
         if learn and self.legacy_policy:
             raise ValueError("Archived policies are available for evaluation only.")
         warehouse = self._warehouse_for_episode(case, learn)
+        if learn and self.varied_charge:
+            charge_overrides = tuple(self.batteries.choice(VARIED_START_CHARGES[category]) for category in case[1:])
+        if charge_overrides is not None:
+            for robot, charge in zip(warehouse.robots, charge_overrides):
+                robot.charge = robot.initial_charge = charge * ENERGY_SCALE
         if trace:
             yield warehouse.frame()
         totals = dict.fromkeys(self.reward_terms, 0.0)
@@ -386,7 +420,10 @@ class FleetRun:
                     rewards_by_learner = self._learner_rewards(events, training_reward)
                     self._observe_actions(observations, actions, rewards_by_learner, next_observations, next_actions)
                 else:
-                    trajectory.append((observations, actions, old_probabilities, training_reward / 100))
+                    policy_reward = training_reward / 100
+                    if self.individual_rewards:
+                        policy_reward = tuple(value / 100 for value in self._learner_rewards(events, training_reward))
+                    trajectory.append((observations, actions, old_probabilities, policy_reward))
             if self.agents and next_observations is not None:
                 actions = next_actions or self._select_actions(next_observations, epsilon, action_random, sampled)
             observations = next_observations
@@ -415,6 +452,8 @@ class FleetRun:
         return warehouse.step(actions, observations)
 
     def _learner_rewards(self, events, team_reward):
+        if self.individual_rewards:
+            return tuple(sum(score(event, self.reward_weights).values()) if event is not None else 0.0 for event in events)
         return (team_reward,) * len(self.agents)
 
     def _observe_actions(self, observations, actions, rewards, next_observations, next_actions):
@@ -439,6 +478,14 @@ class FleetRun:
             ):
                 self.policy.update(self.rollout, self.random)
                 self.rollout.clear()
+            if self.select_fleet_checkpoint:
+                episode = len(self.history)
+                at_interval = episode * 2 >= self.total and episode % OPERATIONS_CHECKPOINT_INTERVAL == 0
+                if at_interval or episode == self.total:
+                    from study_evaluation import consider_operations_checkpoint
+
+                    models = (self.policy,) if self.policy is not None else self.agents
+                    consider_operations_checkpoint(self.environment, self, models, episode)
         return {"episodes": batch, "frames": frames, "complete": len(self.history) == self.total}
 
     def replay(self, case=None, *, trace=True, sample=None):

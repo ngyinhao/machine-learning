@@ -20,7 +20,7 @@ sys.path.insert(0, str(ROOT))
 from agents import policy_snapshot
 from dashboard_api import MAX_EPISODES, DashboardSession, evaluation_agents, run_type_for
 from scripts.build_hosted_dashboard import simulator_provenance
-from study_evaluation import PHASES
+from study_evaluation import OPERATIONS_PHASES, PHASES
 
 
 ALGORITHMS = ("q_learning", "sarsa", "dqn", "ppo")
@@ -29,6 +29,7 @@ METRICS = ("passed", "orders_completed", "depletions", "blocked", "stalls", "den
 KEYS = ("phase", "split", "stage", "algorithm", "configuration", "fit_id")
 FACTORED_SEEDS = {"development": (7187, 7193, 7207, 7229), "confirmation": (8231, 8243)}
 CHECKPOINT_SEEDS = {"development": (7253, 7277, 7291), "confirmation": (8423, 8443)}
+OPERATIONS_SEEDS = {"development": (9263, 9277, 9293, 9299), "confirmation": (9413, 9421, 9431, 9433)}
 
 
 def factored_fulfillment_configs(episodes):
@@ -81,6 +82,43 @@ def tuned_options(phase, config, expanded=False):
     else:
         for multiplier in (2, 3):
             yield {**config, "episodes": min(3000, config["episodes"] * multiplier)}
+
+
+def operations_options(phase, config):
+    algorithm = config["algorithm"]
+    common = {**config, "battery_protocol": "varied"}
+    settings = {
+        "q_learning": (
+            {"alpha": 0.25, "gamma": 0.99, "initial_q": 0, "epsilon_min": 0.05, "decay_fraction": 0.8},
+            {"alpha": 0.35, "gamma": 0.995, "initial_q": 0, "epsilon_min": 0.025, "decay_fraction": 0.65},
+        ),
+        "sarsa": (
+            {"alpha": 0.25, "gamma": 0.99, "initial_q": 0, "epsilon_min": 0.05, "decay_fraction": 0.8},
+            {"alpha": 0.35, "gamma": 0.995, "initial_q": 0, "epsilon_min": 0.025, "decay_fraction": 0.65},
+        ),
+        "dqn": ({"epsilon_min": 0.05, "decay_fraction": 0.8}, {"epsilon_min": 0.12, "decay_fraction": 0.65}),
+        "ppo": (
+            ({"actor_learning_rate": 0.004, "rollout_episodes": 5},
+             {"actor_learning_rate": 0.008, "rollout_episodes": 10})
+            if phase == "v6" else ({}, {"actor_learning_rate": 0.2, "critic_learning_rate": 0.15, "gamma": 0.99})
+        ),
+    }[algorithm]
+    for index, setting in enumerate(settings):
+        bands = {"v4": (8, 6), "v5": (6, 5)}.get(phase, (6, 4) if algorithm == "ppo" else (4, 5))
+        values = {**common, **setting}
+        if phase != "v6" and algorithm != "dqn":
+            values["charge_bucket"] = bands[index]
+        if phase != "v3":
+            values["compact_observation"] = True
+        if phase == "v6":
+            values["individual_rewards"] = True
+        yield values
+        if phase == "v4":
+            yield {**values, "layout_training": "generated", "select_layout_checkpoint": True}
+        elif phase == "v5":
+            yield {**values, "compact_observation": False}
+        elif phase == "v6":
+            yield {**values, "select_fleet_checkpoint": True}
 
 
 class Study:
@@ -183,6 +221,56 @@ class Study:
         passed = sum(row["passed"] for row in ranked[best])
         print(f"{self.phase}: validation leader {leader}; confirmation {best} {passed}/{len(ranked[best])}", flush=True)
         return dict(validation_leader=leader, reward=chosen_reward, best=best, passes=passed, trials=len(ranked[best]))
+
+    def collect_operations_development(self):
+        environment = PHASES[self.phase]
+        defaults = asdict(run_type_for(environment).reward_weights)
+        panel = "operations-development"
+        common = dict(environment=environment, episodes=self.episodes, reward_weights=defaults)
+        if self.phase == "v4":
+            common["layout_training"] = "mixed"
+        baselines = {algorithm: {**common, "algorithm": algorithm} for algorithm in ALGORITHMS}
+        baseline_scores = {algorithm: self.trials(config, "development", "default", panel)
+                           for algorithm, config in baselines.items()}
+        leader = max(baseline_scores, key=lambda algorithm: rank(baseline_scores[algorithm]))
+        rewards = (
+            {**defaults, "pickup_reward": 30, "packing_reward": 60, "delivery_reward": 200, "failure_cost": 75},
+            {**defaults, "pickup_reward": 60, "packing_reward": 80, "delivery_reward": 250, "failure_cost": 150},
+        )
+        if self.phase in ("v4", "v5", "v6"):
+            rewards += ({**rewards[0], "charge_reward": 0.5, "time_cost": 0.5, "failure_cost": 100},)
+        reward_probes = [(defaults, baseline_scores[leader])]
+        for index, weights in enumerate(rewards, 1):
+            config = {**baselines[leader], "reward_weights": weights}
+            reward_probes.append((weights, self.trials(config, "development", f"reward_candidate_{index}", panel)))
+        chosen = max(reward_probes, key=lambda item: rank(item[1]))[0]
+        frozen = {}
+        for algorithm, default in baselines.items():
+            reward_only = {**default, "reward_weights": chosen}
+            reward_scores = self.trials(reward_only, "development", "reward_only", panel)
+            candidates = [(reward_only, reward_scores)]
+            for index, config in enumerate(operations_options(self.phase, reward_only), 1):
+                candidates.append((config, self.trials(config, "development", f"tuning_{index}", panel)))
+            tuned, rows = max(candidates, key=lambda item: rank(item[1]))
+            frozen[algorithm] = {"default": default, "reward_only": reward_only, "tuned": tuned}
+            print(f"{self.phase} {algorithm}: development {sum(row['passed'] for row in rows)}/{len(rows)}", flush=True)
+        return {"validation_leader": leader, "reward": chosen, "frozen_configurations": frozen}
+
+    def collect_operations_confirmation(self, frozen):
+        panel = "operations-replication" if self.replication else "operations-confirmation"
+        results = {}
+        for algorithm in ALGORITHMS:
+            results[algorithm] = {}
+            for stage in ("default", "reward_only", "tuned"):
+                config = frozen[algorithm][stage]
+                rows = self.trials(config, "confirmation", stage, panel)
+                results[algorithm][stage] = rows
+                print(f"{self.phase} {algorithm} {stage}: confirmation "
+                      f"{sum(row['passed'] for row in rows)}/{len(rows)}", flush=True)
+        ranked = {algorithm: max(stages, key=lambda stage: rank(stages[stage])) for algorithm, stages in results.items()}
+        best = max(ranked, key=lambda algorithm: rank(results[algorithm][ranked[algorithm]]))
+        rows = results[best][ranked[best]]
+        return {"best": best, "stage": ranked[best], "passes": sum(row["passed"] for row in rows), "trials": len(rows)}
 
     def collect_charging_diagnostic(self):
         environment = PHASES[self.phase]
@@ -344,6 +432,9 @@ def main():
     diagnostic.add_argument("--multi-step-diagnostic", action="store_true", help="Screen V7 SARSA update horizons.")
     diagnostic.add_argument("--factored-sarsa-diagnostic", action="store_true", help="Repeat the V7 factored SARSA comparison.")
     diagnostic.add_argument("--checkpoint-diagnostic", action="store_true", help="Repeat the V7 checkpoint comparison.")
+    diagnostic.add_argument("--operations-development", action="store_true", help="Select V3–V6 recipes on development cases.")
+    diagnostic.add_argument("--operations-confirmation", type=Path, metavar="DEVELOPMENT_MANIFEST",
+                            help="Evaluate frozen V3–V6 recipes from a completed development manifest.")
     args = parser.parse_args()
     if not 25 <= args.episodes <= MAX_EPISODES or not args.output.is_dir() or not re.fullmatch(r"[a-z0-9-]+", args.label):
         parser.error(f"Use 25–{MAX_EPISODES} episodes, an existing output directory, and a lowercase label.")
@@ -367,9 +458,22 @@ def main():
         if args.phase != ["v7"] or not args.replication:
             parser.error("Use --phase v7 --replication for the factored SARSA diagnostic.")
         seeds = CHECKPOINT_SEEDS if args.checkpoint_diagnostic else FACTORED_SEEDS
+    locked = None
+    if args.operations_development or args.operations_confirmation:
+        if any(phase not in OPERATIONS_PHASES for phase in args.phase):
+            parser.error("The operations study supports V3–V6.")
+        seeds = {split: values[:args.seeds] for split, values in OPERATIONS_SEEDS.items()}
+        if args.operations_confirmation:
+            locked = json.loads(args.operations_confirmation.read_text(encoding="utf-8"))
+            if (locked.get("status") != "complete" or not locked.get("operations_development")
+                    or locked.get("engine") != simulator_provenance() or locked.get("episodes") != args.episodes
+                    or any(phase not in locked.get("phases", {}) for phase in args.phase)):
+                parser.error("Use a completed operations manifest from this simulator and entry budget.")
     seeds = {split: tuple(seed + args.seed_offset for seed in values) for split, values in seeds.items()}
     if any(not 0 <= seed < 2**32 for values in seeds.values() for seed in values):
         parser.error("The seed offset produces an invalid training seed.")
+    if locked and set(seeds["confirmation"]) & set(locked["seeds"]["development"]):
+        parser.error("Confirmation training seeds must differ from the development seeds.")
     fields = {
         "runs": (*KEYS, "seed", "episodes", "ticks", "seconds", "config_json", "policy_sha256"),
         "training": (*KEYS, "seed", "episode", "result_json"),
@@ -386,6 +490,10 @@ def main():
         "multi_step_diagnostic": args.multi_step_diagnostic,
         "factored_sarsa_diagnostic": args.factored_sarsa_diagnostic,
         "checkpoint_diagnostic": args.checkpoint_diagnostic,
+        "operations_development": args.operations_development,
+        "operations_confirmation_of": (
+            sha256(args.operations_confirmation.read_bytes()).hexdigest() if locked else None
+        ),
         "runner_sha256": sha256(Path(__file__).read_bytes()).hexdigest(),
         "git_commit": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
     }
@@ -415,6 +523,10 @@ def main():
                     result = study.collect_factored_fulfillment()
                 elif args.checkpoint_diagnostic:
                     result = study.collect_factored_fulfillment(checkpoints=True)
+                elif args.operations_development:
+                    result = study.collect_operations_development()
+                elif locked:
+                    result = study.collect_operations_confirmation(locked["phases"][phase]["frozen_configurations"])
                 else:
                     result = study.collect()
                 manifest["phases"][phase] = result

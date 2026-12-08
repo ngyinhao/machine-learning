@@ -101,17 +101,32 @@
             <label id="layout-training-setting" hidden>Training floors<select id="layout-training">
               <option value="original">Original only</option>
               <option value="mixed" selected>Original and parallel aisles</option>
+              <option value="generated">Original and generated aisles</option>
+              <option value="generated_offset">Original and generated offset aisles</option>
             </select></label>
             <label id="battery-protocol-setting" hidden>Starting-charge protocol<select id="battery-protocol">
               <option value="full">Standard run · 50 units</option>
               <option value="low">Charging trial · 12 units</option>
               <option value="mixed">Mixed starts · 50 and 12 units</option>
               <option value="varied">Varied starts · 10–20 or 40–50 units</option>
+              <option value="varied_low">Varied starts · 75% low charge</option>
             </select></label>
             <label id="charge-bucket-setting" hidden>Battery charge band width (units)
               <input id="charge-bucket" type="number" min="0" step="1" value="0" required aria-describedby="charge-bucket-note">
               <span id="charge-bucket-note" class="field-hint">Set to 0 for exact charge readings.</span>
             </label>
+            <label id="compact-observation-setting" hidden>Policy observation<select id="compact-observation">
+              <option value="standard">Standard state</option>
+              <option value="compact">Relative service or nearby peer positions</option>
+            </select></label>
+            <label id="layout-checkpoint-setting" hidden>Layout policy checkpoint<select id="layout-checkpoint">
+              <option value="final">End of training</option>
+              <option value="development">Best on the parallel-aisle development cases</option>
+            </select></label>
+            <label id="layout-ppo-setting" hidden>PPO action preferences<select id="layout-ppo">
+              <option value="single">Single state table</option>
+              <option value="factored">Factored state tables</option>
+            </select></label>
             <label id="local-peer-setting" hidden>Peer position in the learning state<select id="local-peer-state">
               <option value="full">Entire floor</option>
               <option value="adjacent">Adjacent reachable cells only</option>
@@ -119,6 +134,10 @@
             <label id="reward-assignment-setting" hidden>Reward used for learning<select id="reward-assignment">
               <option value="team">Team reward</option>
               <option value="individual">Each AMR’s own events</option>
+            </select></label>
+            <label id="fleet-checkpoint-setting" hidden>Fleet policy checkpoint<select id="fleet-checkpoint">
+              <option value="final">End of training</option>
+              <option value="development">Best on the operations development cases</option>
             </select></label>
             <label id="shift-charge-setting" hidden>Training shift starting batteries<select id="shift-charge">
               <option value="full">Both full · 50 units</option>
@@ -304,6 +323,12 @@
             <option value="charging-development" hidden>V2 · Varied-charge development</option>
             <option value="shift-development" hidden>V7 · Shifted development schedules</option>
             <option value="charging-validation" hidden>V2 · Varied-charge validation</option>
+            <option value="operations-development" hidden>V3–V6 · Operations development</option>
+            <option value="operations-confirmation" hidden>V3–V6 · Reserved operations confirmation</option>
+            <option value="operations-replication" hidden>V3–V6 · Reserved operations replication</option>
+            <option value="traffic-validation" hidden>V5 · Reserved traffic validation</option>
+            <option value="layout-validation" hidden>V4 · Reserved layout validation</option>
+            <option value="offset-transfer" hidden>V4 · Two-floor offset transfer</option>
           </select>
           <button id="evaluate-study" type="button">Evaluate frozen policy</button>
           <button id="export-study" type="button" hidden>Download study results</button>
