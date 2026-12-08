@@ -10,7 +10,7 @@ date: "4 December 2026"
 
 Warehouse robots must deliver the right item, complete the required services, and manage charge and shared resources as orders arrive. We used the Warehouse RL Lab website and its packaged simulator to study this progression from single-robot navigation to two-robot continuous fulfillment. Tabular Q-learning matched the route reference in all nine frozen navigation and pickup trials. Low-charge refill failures motivated an extended V2 training protocol. The default learner then matched the reference in 12 of 12 trials across three independent confirmation seeds. A lower time penalty tied the development baseline, and a higher discount factor reduced completion. In V4, the deep Q-network trained on two floors completed 8 of 12 trials on a layout absent from training, compared with 3 of 12 for original-floor DQN and 0 of 12 for original-floor Q-learning. In V6, sampling actions from frozen proximal policy optimization policies staged both orders in 23 of 24 paired trials, compared with 12 of 24 under greedy execution. In V7, deterministic dispatch outperformed sampled PPO on throughput and unfinished orders across the tested schedules. The evidence supports selecting a method for each operating requirement and retaining dispatch as the reference for ongoing shifts. Facility performance remains a subject for validation with measured warehouse data.
 
-> **Configuration status.** The results, figures, and exports in this report document the earlier simulator configurations. The scratch-only training protocol uses fresh policies, ordinary task observations, legal actions, and event rewards across V0–V7. V0 ends at the dock. V2–V7 use 50-unit batteries, with full-charge defaults and an explicit 12-unit trial in V2–V6. The results for the scratch-only protocol require fresh training and matched frozen-policy evaluations.
+> **Configuration status.** Warehouse RL Lab uses scratch-only training as of Site version 27. The [scratch-only study](#scratch-study) records results from that engine. The earlier results, figures, and exports document the pilot simulator releases. V0 ends at the dock. V2–V7 use 50-unit batteries, with full-charge defaults and an explicit 12-unit trial in V2–V6.
 
 # 1. Introduction and Problem Statement
 
@@ -160,6 +160,8 @@ The same order governs all eight phases. Steps 4–6 are conditional on the prio
 
 ## 4.4 State, actions, and reward
 
+**Scratch-only protocol.** Each fit initializes new learner parameters. Tabular policies use a shared initial value for all actions in an unseen state. DQN initializes its network from the training seed. Fleet PPO starts with equal action logits over allowed actions. The simulator supplies positions, assignments, service status, battery charge, and legal actions. Training uses the existing reward events for delivery, time, energy, blocked moves, and failure. Action ranking, exploration, inputs, and training rewards omit shortest-path recommendations, route-derived progress, and preset directional preferences. Shortest-path routes and the reference dispatcher remain available for evaluation. V7’s packing admission and service rules still apply. The optional joint battery-reservation controller is outside this experiment.
+
 Tabular policies use a discrete state key with the relevant position and workflow fields. The state expands with item, tote and pickup status, charge, or packing progress where those decisions apply. The DQN packages use shared numerical observations that represent geometry, action affordances, and service progress. In fleet phases, observation and action selection are local to each robot. The simulator retains global state for resolving inventory, services, and conflicts. Action masks reflect legal moves; the movement resolver handles conflicts that depend on both robots' requests.
 
 | Reward component | V0–V5 defaults | V6 defaults | V7 defaults | Purpose |
@@ -221,6 +223,25 @@ Each row applies the same selection criteria. Define the new requirement, choose
 The reference and candidate face the same operational problem within each comparison. A change in stage definition across phases changes what counts as completion. Comparing the V0 completion percentage directly with V7's shift output would obscure that change. Match tick exposure for the V4 and V5 comparisons, equalize action-sampling counts for the V6 replay modes, and reuse the release case for the V7 dispatch pairing. For V0–V3, require a valid service sequence and analyze failures by item and charge. For V4–V5, require valid staging and then inspect route time and conflicts. For V6, keep individual orders alongside joint success. For V7, interpret throughput, backlog, and packing queue time as a group.
 
 ## 5.3 Baseline results and comparison
+
+### Scratch-only study {#scratch-study}
+
+The local runner uses the same Python configuration and learner code as Site version 27. The local and website API produced identical seeded episode histories in the parity test. The phase screen used 180 episodes per default fit, two development seeds, and two fresh confirmation seeds. Candidate reward changes used existing coefficients only. All four default learners tested the selected phase reward before learner tuning. The held-out comparison repeated the default, reward-only and tuned settings. Picks prioritize passing trials, completed orders, fewer depletions, fewer ticks, lower energy, and fewer traffic denials, in that order. A phase passes only when every held-out trial passes. V7 requires at least four orders staged in a shift, with zero depletions, blocked moves, and stalls. V0–V6 require mission completion with zero depletions, blocked moves, and stalls.
+
+| Phase | Top-ranked tuned configuration | Held-out passes | Mean orders completed |
+| ----- | ------------------------------- | --------------- | --------------------- |
+| V0 | Q-learning, tied with SARSA | 4/4 | 1.00 |
+| V1 | Q-learning | 4/8 | 0.50 |
+| V2 | DQN | 0/8 | 0.00 |
+| V3 | DQN | 0/8 | 0.00 |
+| V4 | DQN | 0/8 | 0.00 |
+| V5 | PPO | 1/8 | 0.13 |
+| V6 | DQN | 0/8 | 0.00 |
+| V7 | PPO | 0/8 | 0.00 |
+
+The 180-episode screen confirms V0 on its held-out starts. V1–V7 fell short of the phase criterion. In a diagnostic test using seeds 0–255 and cycling through the standard cases, uniformly random legal actions staged no orders in 256 V6 episodes. One of 256 V7 shifts staged one order. Fifty-two trials in each phase reached a pickup. These counts show how rarely the learners encounter a delivery reward early in training under the tested layouts and horizons.
+
+Run settings, trial outcomes, training histories, and the simulator fingerprint are recorded in the `bmds2114-scratch-screen-20261208-*` CSVs and manifests in `download.csv`. The 25-episode smoke batch verifies the collection workflow. The following table records the historical pilot baseline.
 
 | Baseline observation | Evidence | Consequence for the shortlist |
 | ---------------- | ------------ | ------------------- |
@@ -397,6 +418,35 @@ Batched training and evaluation automate seed, case, and exposure controls and w
 
 ## 6.4 Before-and-after comparisons
 
+The table shows the scratch-only screen for the top-ranked learner in each phase. Every comparison uses matched confirmation seeds and cases. “Tuned” includes the tested change in episode budget or starting-charge protocol when development selected it.
+
+| Phase | Learner | Default | Reward only | Tuned | Change selected in development |
+| ----- | ------- | ------- | ----------- | ----- | ------------------------------ |
+| V0 | Q-learning | 4/4 | 4/4 | 4/4 | Defaults |
+| V1 | Q-learning | 4/8 | 4/8 | 4/8 | Defaults |
+| V2 | DQN | 0/8 | 0/8 | 0/8 | Defaults |
+| V3 | DQN | 0/8 | 0/8 | 0/8 | Minimum exploration 0.10, decay fraction 0.60 |
+| V4 | DQN | 0/8 | 0/8 | 0/8 | Low-charge training |
+| V5 | PPO | 0/8 | 0/8 | 1/8 | Energy cost 0.075 and 540 episodes |
+| V6 | DQN | 0/8 | 0/8 | 0/8 | Minimum exploration 0.20, decay fraction 0.90 |
+| V7 | PPO | 0/8 | 0/8 | 0/8 | Actor learning rate 0.004 and five episodes per update |
+
+The follow-up raised the default budget to 480 episodes for V1–V7. It used development seeds 6201 and 6213 and confirmation seeds 7203 and 7209. Each provisional leader tested double the existing delivery reward and half the existing failure cost in separate fits. The confirmation tests included alternate starts or charge conditions, the offset floor in V4, the held-out replenishment timing in V5, mixed starting charge in V6, and one-tick-later releases after tick zero in V7. The alternate cases and seeds limit direct comparisons with the 180-episode screen.
+
+| Phase | Learner | Default | Reward only | Tuned | Change selected in development |
+| ----- | ------- | ------- | ----------- | ----- | ------------------------------ |
+| V1 | Q-learning | 8/8 | 8/8 | 8/8 | Defaults |
+| V2 | PPO | 0/8 | 0/8 | 2/8 | 1,440 episodes |
+| V3 | DQN | 0/8 | 0/8 | 0/8 | Failure cost 50, minimum exploration 0.10, decay fraction 0.60 |
+| V4 | DQN | 0/8 | 0/8 | 0/8 | Minimum exploration 0.20, decay fraction 0.90 |
+| V5 | DQN | 0/8 | 0/8 | 0/8 | Low-charge training, minimum exploration 0.20, decay fraction 0.90 |
+| V6 | PPO | 0/8 | 0/8 | 0/8 | Low-charge training, actor learning rate 0.004, five episodes per update |
+| V7 | PPO | 0/8 | 0/8 | 0/8 | Actor learning rate 0.004 and five episodes per update |
+
+V2 PPO's improvement coincided with the larger budget. In V7, tuned PPO made two pickups across eight shifts, completed no packing jobs, and staged no orders. Its default configuration averaged 2.5 stalls per shift, compared with 15 after tuning. Neither configuration depleted a battery. The reference dispatcher staged four orders with zero depletions and stalls in each of the four V7 confirmation cases. The local outputs use the prefix `bmds2114-scratch-retry-20261208-*`.
+
+The following comparisons document the earlier simulator and learning packages.
+
 | Decision | Baseline and follow-up | Interpretation |
 | ----------- | ---------------------- | ---------------------- |
 | V2 training protocol | 8/12 at 750 target episodes, 12/12 at 24,000 target ticks with defaults. | Training exposure and exploration scheduling changed together. New seeds reproduced the fixed-case result. |
@@ -414,6 +464,8 @@ Batched training and evaluation automate seed, case, and exposure controls and w
 # 7. Results, Evaluation and Discussion
 
 ## 7.1 Answer to the research questions
+
+In the scratch-only study, Q-learning achieved 4/4 V0 passes at 180 episodes, tied with SARSA on pass rate, mean ticks, energy, and denials. V1 Q-learning achieved 8/8 at 480 episodes on the alternate starts. Its confirmation trials averaged 14 ticks and 13.20 energy units. V2–V7 still lack an all-check passing policy under this protocol. The pilot comparisons below describe the earlier training protocol.
 
 | Objective | Evidence | Implication |
 | --------------- | ------------------- | ---------------------- |
