@@ -148,6 +148,8 @@ The following baseline uses 180 episodes per fit and includes both the original 
 
 ## 5.3 Baseline results and comparison
 
+The baseline counts and pooled chart can be regenerated from the archived trial rows. [Common-screen data](evidence/2026-12-08-bmds2114-hint-free/derived/common-screen.csv)
+
 | Phase | Original development nomination | Q-learning | SARSA | DQN | REINFORCE | Actor–Critic | PPO | First on six-method baseline confirmation |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
 | V0 | Q-learning, tied with SARSA | 4/4 | 4/4 | 2/4 | 4/4 | 4/4 | 4/4 | Q-learning, SARSA, REINFORCE, and Actor–Critic tied at 7 ticks and 7 energy units. |
@@ -193,6 +195,8 @@ The common screen’s tabular search compared learning rates 0.12 and 0.45 with 
 
 ## 6.2 Follow-up by phase
 
+The follow-up runs use phase-specific panels, budgets, and test cases. Appendix A identifies the run family for each comparison. [Follow-up data](evidence/2026-12-08-bmds2114-hint-free/derived/follow-up.csv)
+
 ### V0 — One-way navigation
 
 Q-learning and SARSA matched the feasible route from both alternate starts at each confirmation seed, averaging 7.00 ticks and 7.00 energy units. PPO also passed 4/4 and averaged 10.00 ticks and 10.00 energy units. DQN passed only one of two starts per seed. Increasing the original reward costs in development did not displace the default reward for the tabular leader. Q-learning and SARSA shared their same default, reward-only, and tuned fits. The original study retained both at the top and used Q-learning seed 7103 as the representative fit. The extension found that REINFORCE and Actor–Critic also matched the two exact routes at 180 episodes, giving a four-way tie in the expanded screen. The Q-learning representative remains one of four equally ranked tested configurations.
@@ -212,7 +216,7 @@ At 180 episodes, Q-learning's development advantage narrowed to 4/8 on alternate
 
 The common screen and the early PPO charge tests showed that a larger reward and longer training could produce some high-charge passes while low-charge refill remained unresolved. The study moved to varied charge exposure and tested the resolution of the charge observation. An intermediate mixed-start round achieved 8/8 on development and 5/8 on shifted charges. The larger SARSA and Q-learning search crossed eight band widths and four learner settings. Development used seeds 6907 and 6911 and charges of 13, 18, 43, and 48 units.
 
-The selected SARSA recipe used 2,900 episodes, varied starts, 4-unit charge bands, learning rate 0.25, discount 0.99, exploration floor 0.05, decay fraction 0.80, and zero initial action values. It used the V2 reward in Section 4.4 throughout the targeted tuning. With fresh seeds 7901 and 7907, both items passed at charges 11, 17, 41, and 49, yielding 16/16 at mean 20.38 ticks and 17.48 energy units. A second panel at 14 and 47 units added 8/8 on the same two fits. Under the matched budget and varied starts, exact charge gave 1/16 and charge bands gave 16/16. The full-start exact-charge control also passed just 1/16. This is direct evidence for charge grouping within the selected representation and learner settings. The follow-up focused on two tabular methods and did not repeat the final charge-band search with every learner.
+The selected SARSA recipe used 2,900 episodes, varied starts, 4-unit charge bands, learning rate 0.25, discount 0.99, exploration floor 0.05, decay fraction 0.80, and zero initial action values. It used the V2 reward in Section 4.4 throughout the targeted tuning. With fresh seeds 7901 and 7907, both items passed at charges 11, 17, 41, and 49, yielding 16/16 at mean 20.38 ticks and 17.48 energy units. The dashboard-style reproduction matched the 16/16 result and passed 8/8 on the second panel at 14 and 47 units, using the same two training seeds. Under the matched budget and varied starts, exact charge gave 1/16 and charge bands gave 16/16. The full-start exact-charge control also passed just 1/16. This is direct evidence for charge grouping within the selected representation and learner settings. The follow-up focused on two tabular methods and did not repeat the final charge-band search with every learner.
 
 | V2 on the 16-trial charge panel | Default | Reward only | Tuned with exact charge | Tuned with charge bands |
 | --- | ---: | ---: | ---: | ---: |
@@ -293,6 +297,8 @@ The study measured operational efficiency in simulation ticks and modeled energy
 ## 6.4 Before-and-after comparison across all phases
 
 The entries below use the **matched confirmation screen with a 180-episode baseline**. A cell reports passes divided by frozen trials. Change is the tuned minus default number of passes. REINFORCE and Actor–Critic tuned only the episode budget using the companion protocol in Section 4.3. The same reward was retained in seven phases. In V5 the energy coefficient changed from 0.05 to 0.075. The later phase comparisons in Section 6.2 have their own exposure and denominators.
+
+The evidence module includes the original fit configurations and trial rows used to audit all 144 pass counts and denominators in this section. [Common-screen data](evidence/2026-12-08-bmds2114-hint-free/derived/common-screen.csv)
 
 ### V0
 
@@ -402,6 +408,8 @@ PPO led all three stages on fewer depletions, with zero staged orders. It used a
 
 ## 7.1 Selected policies and supporting evidence
 
+Appendix A maps each selection to the archived run and trial records. [Evidence index](evidence/2026-12-08-bmds2114-hint-free/README.md)
+
 | Phase | Common-screen development nomination | Best-supported final configuration | Confirmation outcome | Selection rationale |
 | --- | --- | --- | --- | --- |
 | V0 | Q-learning, tied with SARSA | **Q-learning** representative, tied with **SARSA, REINFORCE, and Actor–Critic** | 4/4 each at 7.00 ticks and 7.00 energy units | Four-way tie on the complete ranking. Q-learning was retained as the representative fit from the original shortlist. |
@@ -478,9 +486,9 @@ The most informative improvements were tied to identifiable failures. Charge ban
 
 ## Appendix A — Run settings and provenance
 
-All run-file paths below are relative to the project checkout. `download.csv/` is a directory. For a CSV family, the `-manifest.json` identifies the engine and panel, `-runs.csv` records effective configuration plus seed and policy hash, `-training.csv` records completed episodes, `-trials.csv` records frozen evaluations, and `-summary.csv` pools the comparisons. Several V7 exports use per-seed manifest and trial files. Read the expanded `config_json` in the fit record for settings omitted from the command or manifest. The simulator source consulted is commit `c3e3e61` on `codex/hint-free-training`. Individual data families can predate that commit or record a different assembled simulator fingerprint.
+The study ID is `2026-12-08-bmds2114-hint-free`. The evidence cutoff is **8 December 2026 at 22:11:14 SGT**, when the six-method extension finished. The evidence module contains the original files by run family, including fit configurations, seeds and policy hashes, episode logs, frozen trials, and original summaries. Use the file inventory to locate a filename inside its archive. Several V7 exports use per-seed manifests and trial files. The expanded `config_json` in each fit record supplies settings omitted from that family's manifest. The simulator source used for the runtime reference is commit `c3e3e61`. Earlier families retain their recorded source revisions and simulator fingerprints. [Evidence index](evidence/2026-12-08-bmds2114-hint-free/README.md) · [File inventory](evidence/2026-12-08-bmds2114-hint-free/file-inventory.csv) · [Study manifest](evidence/2026-12-08-bmds2114-hint-free/manifest.json)
 
-| Phase | Primary evidence family under `download.csv/` | Confirmation training seeds and panel | Simulator SHA-256 prefix in the recorded evidence |
+| Phase | Primary evidence family in the study archive | Confirmation training seeds and panel | Simulator SHA-256 prefix in the recorded evidence |
 | --- | --- | --- | --- |
 | V0 | `bmds2114-scratch-screen-20261208-v0-v1` | 7103 and 7109 on `initial`, two starts each | `4bda75b1869f` |
 | V1 | `bmds2114-scratch-retry-20261208-v1` | 7203 and 7209 on `replication`, two starts × two items each | `4bda75b1869f` |
@@ -495,7 +503,7 @@ All run-file paths below are relative to the project checkout. `download.csv/` i
 
 **Six-method extension.** `bmds2114-saved-runs-course-extension-20261208` includes the manifest, fit configurations, training histories, trial rows, and summary for REINFORCE and Actor–Critic. It uses native CPython 3.13.9 on `90ea89423511a6e9be28d713b4eae5aa0513087f` and simulator fingerprint `4bda75b1869f…`. Its evaluation runner is from `5c861bb6b6685bf288ac20ccdcd79adcc4eb280d`. The manifest verifies one original fit at seed 7103 per phase by matching both policy hash and every confirmation trial in its panel, totaling 30 trials. The extension labels the selected budget stage `tuned_budget`. A tuned budget of 180 shares the reward-only configuration, and a retained default reward shares the baseline and reward-only configuration.
 
-**Diagnostic references.** `bmds2114-service-screen-20261208-*` and `bmds2114-service-wide-20261208-*` contain the milestone-credit comparisons. `bmds2114-charge-screen-20261208-*` and `bmds2114-charge-bands-20261208-v2-*` contain preliminary charging diagnostics. `bmds2114-v4-ppo-offset-transfer-20261208-*`, `bmds2114-v5-locked-operations-20261208-*`, `bmds2114-v5-*-locked-replication-20261208-*`, and `bmds2114-v6-*-locked-checkpoint-20261208-*` contain earlier failed or near-passing trials. For V7, use `bmds2114-individual-rewards-20261208-v7-summary.csv` for the reward-allocation comparison, `bmds2114-factored-sarsa-20261208-v7-*` for the first factoring comparison, and `bmds2114-v7-checkpoints-20261208-matched-dispatch.csv` for the dispatch pairings.
+**Diagnostic references.** `bmds2114-service-screen-20261208-v1-*` contains the alternative V1 PPO and milestone-credit comparison. `bmds2114-charge-screen-20261208-v2-*` and `bmds2114-charge-bands-20261208-v2-*` contain preliminary charging diagnostics. `bmds2114-v4-ppo-offset-transfer-20261208-*`, `bmds2114-v5-locked-operations-20261208-*`, `bmds2114-v5-*-locked-replication-20261208-*`, and `bmds2114-v6-*-locked-checkpoint-20261208-*` contain earlier failed or near-passing trials. For V7, use `bmds2114-individual-rewards-20261208-v7-summary.csv` for the reward-allocation comparison, `bmds2114-factored-sarsa-20261208-v7-*` for the first factoring comparison, and `bmds2114-v7-checkpoints-20261208-matched-dispatch.csv` for the dispatch pairings.
 
 **Runtime reproduction.** The V3–V6 parity package is `bmds2114-v3-v6-pyodide-8e449a5c8dc0-reproduction-summary.csv` and the accompanying `bmds2114-v[3456]-pyodide-8e449a5c8dc0-reproduce-seed-*.json` files. Native Python 3.13.9 reproduced all eight fitted policy hashes and 96 native evaluation records in dashboard-style batches. Pyodide 314.0.8 reproduced all 96 passes. V3 SARSA, V5 Q-learning, and V6 Q-learning matched native policy hashes and trial records. V4 PPO checkpoints for seeds 9577 and 9587 were 14,250 and 11,250 in Pyodide and 15,750 and 9,750 in native Python. A signed-in V4 seed-9577 run reproduced the browser checkpoint and 16/16 cases. Earlier Site v31 evidence records exact case reproduction of V2 seed 7901 on the varied-charge panel and V7 seed 8443 on the replication panel. Site v31 was deployed on 8 December 2026 at 18:43 SGT from site source `250fba52a035f675e8e6a9ab272d2f9331b3dec4`. These are runtime checks for identified runs.
 
