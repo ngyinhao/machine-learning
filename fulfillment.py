@@ -91,12 +91,15 @@ class ShiftEvent:
 
 
 class FulfillmentWarehouse:
-    def __init__(self, workload, first_item, *, release_offset=0):
-        if (workload, first_item) not in CASES:
+    def __init__(self, workload, first_item=None, *, release_offset=0):
+        self.manual_orders = workload == "sandbox"
+        if not self.manual_orders and (workload, first_item) not in CASES:
             raise ValueError("Choose a supported fulfillment workload.")
-        other_item = next(item for item in PICK_BAYS if item != first_item)
-        self.schedule = tuple((tick + release_offset if tick else 0, (first_item, other_item)[index % 2])
-                              for index, tick in enumerate(RELEASES[workload]))
+        self.schedule = ()
+        if not self.manual_orders:
+            other_item = next(item for item in PICK_BAYS if item != first_item)
+            self.schedule = tuple((tick + release_offset if tick else 0, (first_item, other_item)[index % 2])
+                                  for index, tick in enumerate(RELEASES[workload]))
         self.workload = workload
         self.first_item = first_item
         self.robots = tuple(ShiftRobot(charger) for charger in FLEET_CHARGERS)
@@ -121,9 +124,16 @@ class FulfillmentWarehouse:
             release, item = self.schedule[index]
             if release != self.tick:
                 break
-            self.orders.append(Order(index + 1, item, release))
-            self.pending.append(index + 1)
-            self.stock[item] += 1
+            self._release_order(item)
+        self._dispatch()
+
+    def _release_order(self, item):
+        order = Order(len(self.orders) + 1, item, self.tick)
+        self.orders.append(order)
+        self.pending.append(order.id)
+        self.stock[item] += 1
+
+    def _dispatch(self):
         for index, robot in enumerate(self.robots):
             if self.pending and robot.job is None and not robot.depleted and robot.position == FLEET_CHARGERS[index]:
                 order = self.orders[self.pending.popleft() - 1]
@@ -131,6 +141,14 @@ class FulfillmentWarehouse:
                 order.robot = index + 1
                 order.assigned_tick = self.tick
                 self.reserved[order.item] += 1
+
+    def release_parcels(self, parcels):
+        for item in parcels:
+            self._release_order(item)
+        self._dispatch()
+
+    def _remaining_fraction(self):
+        return max(0, SHIFT_TICKS - self.tick) / SHIFT_TICKS
 
     def _trip_charge(self, index, order):
         home, bay = FLEET_CHARGERS[index], QUEUE_BAYS[index]
@@ -209,7 +227,7 @@ class FulfillmentWarehouse:
                 1.0, 1.0, distance / 25, robot.charge / BATTERY_CAPACITY,
                 float(order is not None and order.pickup_tick is not None),
                 float(order is not None and order.pack_tick is not None),
-                (SHIFT_TICKS - self.tick) / SHIFT_TICKS, float(near),
+                self._remaining_fraction(), float(near),
             )
             key = (
                 robot.position, target, order.item if order else None,
@@ -249,7 +267,7 @@ class FulfillmentWarehouse:
                 peer_position = None
             observations.append(policy_observation(
                 actions, position=robot.position, peer=peer.position, target=target, home=home,
-                charge=robot.charge, carrying=carrying, packed=packed, remaining=(SHIFT_TICKS - self.tick) / SHIFT_TICKS,
+                charge=robot.charge, carrying=carrying, packed=packed, remaining=self._remaining_fraction(),
                 key=(robot.position, peer_position, target, carrying, packed, robot.charge // (5 * ENERGY_SCALE)),
                 active=not robot.depleted, tabular=tabular,
             ))
@@ -332,7 +350,7 @@ class FulfillmentWarehouse:
         returned = sum(order is not None and order.delivery_tick is not None and robot.job is None
                        for robot, order in zip(self.robots, assigned_orders))
         self._release_and_dispatch()
-        if self.tick == SHIFT_TICKS:
+        if not self.manual_orders and self.tick == SHIFT_TICKS:
             self.outcome = "delivered" if all(order.delivery_tick is not None for order in self.orders) else "shift_ended"
         return ShiftEvent(energy / ENERGY_SCALE, delivered, depleted, active, sum(self.denied),
                           sum(order is not None and order.pickup_tick == self.tick for order in assigned_orders),
@@ -379,7 +397,7 @@ class FulfillmentWarehouse:
             "mean_cycle_ticks": round(sum(order.delivery_tick - order.release_tick for order in completed) / len(completed), 2)
             if completed else None,
             "peak_queue": self.peak_queue, "packing_ticks": self.packing_ticks,
-            "throughput": round(100 * len(completed) / SHIFT_TICKS, 2),
+            "throughput": round(100 * len(completed) / (max(1, self.tick) if self.manual_orders else SHIFT_TICKS), 2),
             "first_denials": self.robots[0].denials, "second_denials": self.robots[1].denials,
             "first_waits": self.robots[0].waits, "second_waits": self.robots[1].waits,
             "stall_ticks": self.stall_ticks, "depletions": sum(robot.depleted for robot in self.robots),
@@ -413,7 +431,9 @@ class FulfillmentWarehouse:
             "shift": {
                 **self.metrics(), "queue": list(self.queue), "packing_id": self.packing_id,
                 "service_left": self.service_left, "stock": dict(self.stock), "reserved": dict(self.reserved),
-                "orders": [asdict(order) for order in self.orders],
+                "orders": [asdict(order) for order in (
+                    (self.order_for(robot) for robot in self.robots) if self.manual_orders else self.orders
+                ) if order is not None],
             },
         }
 
@@ -592,3 +612,45 @@ class FulfillmentRun(FleetRun):
     def compare(self, case, result):
         reference = fulfillment_reference(case, weights=self.reward_weights)[-1]["shift"]
         return {**result, "reference_orders": reference["orders_completed"], "reference_backlog": reference["backlog"]}
+
+
+class FulfillmentSandbox:
+    parcel_limit = 24
+
+    def __init__(self, run=None):
+        self.run = run
+        self.warehouse = FulfillmentWarehouse("sandbox")
+        self.reference = FulfillmentWarehouse("sandbox") if run is not None else None
+        self.random = Random(run.seed ^ 0x5EED) if run is not None else None
+        if run is not None:
+            for agent in run.agents:
+                agent.start_episode(len(run.history), False)
+
+    def frame(self, event=None, rewards=None):
+        frame = self.warehouse.frame(event, rewards)
+        if self.reference is not None:
+            frame["reference"] = self.reference.metrics()
+        return frame
+
+    def step(self, parcels):
+        if not isinstance(parcels, list) or len(parcels) > self.parcel_limit or any(
+            not isinstance(item, str) or item not in PICK_BAYS for item in parcels
+        ):
+            raise ValueError(f"Release up to {self.parcel_limit} Carton or Refill orders per tick.")
+        if self.reference is not None:
+            self._dispatch_step(self.reference, parcels)
+        if self.run is None:
+            event = self._dispatch_step(self.warehouse, parcels)
+            return self.frame(event, shift_rewards(event, self.warehouse.outcome))
+        self.warehouse.release_parcels(parcels)
+        observations = self.run._observations(self.warehouse)
+        actions = (self.run._select_actions(observations, None, self.random, False) if self.run.policy is None
+                   else self.run.policy.select(observations, None)[0])
+        event = self.run._step(self.warehouse, actions, observations)
+        return self.frame(event, shift_rewards(event, self.warehouse.outcome, self.run.reward_weights))
+
+    @staticmethod
+    def _dispatch_step(warehouse, parcels):
+        warehouse.release_parcels(parcels)
+        observations = warehouse.observe()
+        return warehouse.step(dispatch_actions(warehouse, observations), observations)

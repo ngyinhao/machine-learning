@@ -14,7 +14,7 @@ from fleet import (
 )
 from fulfillment import (
     CASES as SHIFT_CASES, CELLS as SHIFT_CELLS, QUEUE_BAYS, SARSA_MAX_UPDATE_STEPS, SHIFT_TICKS,
-    FulfillmentRun, fulfillment_reference,
+    FulfillmentRun, FulfillmentSandbox, fulfillment_reference,
 )
 from study_evaluation import evaluate_study_policy
 from warehouse import (
@@ -278,7 +278,7 @@ def evaluation_agents(run):
     return (run.policy,) if run.policy is not None else run.agents
 
 
-def factory_evaluation(archive, case_index, sample):
+def factory_saved_run(archive):
     if not isinstance(archive, dict):
         raise ValueError("Open a saved training run first.")
     snapshot = archive.get("policy")
@@ -314,7 +314,12 @@ def factory_evaluation(archive, case_index, sample):
         raise ValueError("This run has an incompatible saved policy.")
     for agent, values in zip(agents, weights):
         restore_policy(agent, values)
+    return run, replay, floor
 
+
+def factory_evaluation(archive, case_index, sample):
+    run, replay, floor = factory_saved_run(archive)
+    recorded = replay["result"]
     samples = 1
     if isinstance(run, FleetRun):
         cases = run.cases
@@ -365,6 +370,23 @@ def factory_evaluation(archive, case_index, sample):
     }
 
 
+def factory_sandbox(archive):
+    run = None
+    if archive is not None:
+        run, _, _ = factory_saved_run(archive)
+        if not isinstance(run, FulfillmentRun):
+            raise ValueError("Choose a saved V7 policy for the Live Sandbox.")
+    sandbox = FulfillmentSandbox(run)
+    return sandbox, {
+        "floor": {
+            "name": "Fulfillment floor", "cells": SHIFT_CELLS, "dock": DOCK, "charger": CHARGER,
+            "packing_station": PACKING_STATION, "pick_bays": PICK_BAYS,
+        },
+        "items": list(PICK_BAYS),
+        "parcel_limit": sandbox.parcel_limit,
+    }
+
+
 class DashboardSession:
     def __init__(self):
         self.run = None
@@ -375,9 +397,15 @@ class DashboardSession:
 
     def dispatch(self, action, payload):
         if action == "factory-start":
-            steps, result = factory_evaluation(payload.get("archive"), payload.get("scenario"), payload.get("sample", 0))
+            if payload.get("sandbox") is True:
+                steps, result = factory_sandbox(payload.get("archive"))
+                frame = steps.frame()
+            else:
+                steps, result = factory_evaluation(
+                    payload.get("archive"), payload.get("scenario"), payload.get("sample", 0),
+                )
+                frame = next(steps)
             evaluation_id = uuid4().hex
-            frame = next(steps)
             self.factory_sessions[evaluation_id] = (steps, frame, None)
             if len(self.factory_sessions) > 16:
                 self.factory_sessions.popitem(last=False)
@@ -391,7 +419,10 @@ class DashboardSession:
             if type(cursor) is not int or cursor not in (frame["tick"], frame["tick"] - 1):
                 raise ValueError("The evaluation is out of sync. Restart it to continue.")
             if result is None and cursor == frame["tick"]:
-                frame = next(steps)
+                if isinstance(steps, FulfillmentSandbox):
+                    frame = steps.step(payload.get("parcels", []))
+                else:
+                    frame = next(steps)
                 if frame["outcome"] != "running":
                     try:
                         next(steps)
