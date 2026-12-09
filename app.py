@@ -81,6 +81,10 @@ class RunLibrary:
             raise LookupError("Saved run not found.")
         return json.loads(row[0])
 
+    def delete(self, identifier):
+        with self.database:
+            return self.database.execute("DELETE FROM runs WHERE id = ?", (identifier,)).rowcount == 1
+
     @staticmethod
     def metadata(record):
         return {key: value for key, value in record.items() if key != "archive"}
@@ -158,10 +162,20 @@ class DashboardHandler(BaseHTTPRequestHandler):
         else:
             self._json({"error": "Page not found."}, HTTPStatus.NOT_FOUND)
 
+    def do_DELETE(self):
+        route = urlsplit(self.path).path
+        match = re.fullmatch(r"/api/runs/([a-f0-9]{32})", route)
+        with self.server.lock:
+            deleted = match is not None and self.server.run_library.delete(match[1])
+        if not deleted:
+            self._json({"error": "Saved run not found."}, HTTPStatus.NOT_FOUND)
+            return
+        self._json({"deleted": True})
+
     def do_POST(self):
         route = urlsplit(self.path).path
         if route not in ("/api/start", "/api/advance", "/api/replay", "/api/evaluate", "/api/runs",
-                         "/api/checkpoint", "/api/factory-start", "/api/factory-step"):
+                         "/api/checkpoint", "/api/factory-start", "/api/factory-step", "/api/study-evaluate"):
             self._json({"error": "Action not found."}, HTTPStatus.NOT_FOUND)
             return
         if self.headers.get_content_type() != "application/json":
@@ -178,9 +192,12 @@ class DashboardHandler(BaseHTTPRequestHandler):
             with self.server.lock:
                 if route == "/api/factory-start":
                     identifier = payload.get("run_id")
-                    if not isinstance(identifier, str):
+                    if identifier is None and payload.get("sandbox") is True:
+                        payload.pop("archive", None)
+                    elif not isinstance(identifier, str):
                         raise ValueError("Open a saved training run first.")
-                    payload["archive"] = self.server.run_library.get(identifier)["archive"]
+                    else:
+                        payload["archive"] = self.server.run_library.get(identifier)["archive"]
                 response = self.server.run_library.save(payload) if route == "/api/runs" else (
                     self.server.session.dispatch(route.removeprefix("/api/"), payload)
                 )

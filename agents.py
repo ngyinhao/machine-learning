@@ -155,6 +155,72 @@ class TabularTD(Agent):
         current[action] += self.alpha * (target - current[action])
 
 
+class MultiStepSARSA(TabularTD):
+    def __init__(self, actions, gamma, alpha, initial_q, update_steps):
+        super().__init__(actions, gamma, True, alpha, initial_q, None)
+        self.update_steps = update_steps
+        self.transitions = deque()
+        self.discounts = tuple(gamma ** index for index in range(update_steps + 1))
+
+    def observe(self, state, action, reward, next_state, next_action):
+        self.transitions.append((state, action, reward))
+        if len(self.transitions) == self.update_steps:
+            target = 0.0 if next_state is None else (
+                self.discounts[self.update_steps] * self.values_for_update(next_state)[next_action]
+            )
+            self._update_oldest(target)
+
+    def finish_episode(self, reward):
+        while self.transitions:
+            self._update_oldest(0.0)
+
+    def _update_oldest(self, target):
+        target += sum(discount * transition[2] for discount, transition in zip(self.discounts, self.transitions))
+        state, action, _ = self.transitions.popleft()
+        current = self.values_for_update(state)
+        current[action] += self.alpha * (target - current[action])
+
+
+class FactoredFleetSARSA(TabularTD):
+    update_weights = (0.35, 0.55, 0.25, 0.20)
+    weight_sum = sum(update_weights)
+
+    def __init__(self, actions, gamma, alpha, initial_q):
+        super().__init__(actions, gamma, True, alpha, initial_q, None)
+        self.zero_values = (0.0,) * actions
+        self.visits = defaultdict(int)
+
+    @staticmethod
+    def component_keys(state):
+        position, peer, target, carrying, packed, battery = state.key
+        base = position, target, carrying, packed
+        return (("base", *base), ("charge", *base, battery), ("peer", *base, peer), ("joint", *state.key))
+
+    def values_for(self, keys, update=False):
+        starts = (self.initial, self.zero_values, self.zero_values, self.zero_values)
+        if update:
+            return tuple(self.values.setdefault(key, list(initial)) for key, initial in zip(keys, starts))
+        return tuple(self.values.get(key, initial) for key, initial in zip(keys, starts))
+
+    def select(self, state, epsilon, random_source, learn):
+        if learn and epsilon and random_source.random() < epsilon:
+            return random_source.choice(state.actions)
+        values = self.values_for(self.component_keys(state))
+        return greedy([sum(parts) for parts in zip(*values)], random_source, state.actions)
+
+    def observe(self, state, action, reward, next_state, next_action):
+        if next_state is not None:
+            successor = self.values_for(self.component_keys(next_state))
+            reward += self.gamma * sum(values[next_action] for values in successor)
+        components = self.values_for(self.component_keys(state), update=True)
+        delta = reward - sum(values[action] for values in components)
+        visit = state.key, action
+        self.visits[visit] += 1
+        factor = max(0.25, (1 + self.visits[visit] / 80) ** -0.6)
+        for values, weight in zip(components, self.update_weights):
+            values[action] += self.alpha * weight * factor * delta / self.weight_sum
+
+
 def activate(value):
     return value if value > 0 else 0.01 * value
 
@@ -367,11 +433,11 @@ class FleetPPOSettings:
 
 
 class FleetPPO:
-    def __init__(self, *, centralized, settings=FleetPPOSettings()):
+    def __init__(self, *, centralized, settings=FleetPPOSettings(), actor_features=7, value_features=8):
         self.centralized = centralized
         self.settings = settings
-        self.actors = [list(FLEET_ACTION_PRIOR) for _ in range(2)]
-        self.critics = [[0.0] * 16] if centralized else [[0.0] * 8 for _ in range(2)]
+        self.actors = [[0.0] * actor_features for _ in range(2)]
+        self.critics = [[0.0] * (2 * value_features)] if centralized else [[0.0] * value_features for _ in range(2)]
 
     @staticmethod
     def probabilities(weights, observation):
@@ -410,7 +476,8 @@ class FleetPPO:
                     inputs = (inputs[0] + inputs[1],)
                 values = [sum(map(mul, weights, features)) for weights, features in zip(self.critics, inputs)]
                 for index, features in enumerate(inputs):
-                    delta = reward + gamma * next_values[index] - values[index]
+                    learner_reward = reward[index] if isinstance(reward, tuple) else reward
+                    delta = learner_reward + gamma * next_values[index] - values[index]
                     advantages[index] = delta + gamma * gae_lambda * advantages[index]
                     critic_samples[index].append((features, values[index] + advantages[index]))
                 for index, (observation, action, probability) in enumerate(
@@ -448,9 +515,20 @@ class FleetPPO:
                     weights[index] += self.settings.actor_learning_rate * ratio * advantage * gradient
 
 
+@dataclass(frozen=True)
+class PPOSettings:
+    actor_learning_rate: float = 0.25
+    critic_learning_rate: float = 0.2
+    gamma: float = 0.98
+    gae_lambda: float = 0.95
+    clip_ratio: float = 0.2
+    epochs: int = 4
+
+
 class PPO(SoftmaxPolicy):
-    def __init__(self, actions, gamma, seed):
+    def __init__(self, actions, gamma, seed, settings=PPOSettings()):
         super().__init__(actions, gamma)
+        self.settings = settings
         self.critic = defaultdict(float)
         self.trajectory = []
         self.random = Random(seed)
@@ -464,17 +542,38 @@ class PPO(SoftmaxPolicy):
         for state, action, old_probability, step_reward in reversed(self.trajectory):
             value = self.critic.get(self.key(state), 0.0)
             delta = step_reward + self.gamma * next_value - value
-            advantage = delta + self.gamma * 0.95 * advantage
+            advantage = delta + self.gamma * self.settings.gae_lambda * advantage
             samples.append((state, action, old_probability, advantage, value + advantage))
             next_value = value
         self.trajectory.clear()
 
-        for _ in range(4):
+        for _ in range(self.settings.epochs):
             self.random.shuffle(samples)
             for state, action, old_probability, advantage, target in samples:
                 probabilities = self.probabilities(state)
                 ratio = probabilities[action] / old_probability
-                if (advantage > 0 and ratio <= 1.2) or (advantage < 0 and ratio >= 0.8):
-                    self._improve(state, action, probabilities, 0.25 * ratio * advantage)
+                if ((advantage > 0 and ratio <= 1 + self.settings.clip_ratio)
+                        or (advantage < 0 and ratio >= 1 - self.settings.clip_ratio)):
+                    self._improve(state, action, probabilities, self.settings.actor_learning_rate * ratio * advantage)
                 key = self.key(state)
-                self.critic[key] += 0.2 * (target - self.critic[key])
+                self.critic[key] += self.settings.critic_learning_rate * (target - self.critic[key])
+
+
+class FactoredLayoutPPO(PPO):
+    update_weights = (0.35, 0.55, 0.1)
+
+    @staticmethod
+    def component_keys(state):
+        distance, service, battery, at_charger = state.key
+        navigation = distance, service, battery if at_charger else None, at_charger
+        return (("navigation", *navigation), ("battery", *state.key), ("walls", *navigation, state.actions))
+
+    def logits(self, state):
+        components = (self.preferences.get(key, self.initial) for key in self.component_keys(state))
+        return tuple(sum(values) for values in zip(*components))
+
+    def _improve(self, state, action, probabilities, step):
+        for key, weight in zip(self.component_keys(state), self.update_weights):
+            values = self.preferences[key]
+            for index, probability in enumerate(probabilities):
+                values[index] += step * weight * ((index == action) - probability)

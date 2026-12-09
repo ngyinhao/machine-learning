@@ -30,7 +30,16 @@
     </header>
     <p id="library-status" class="library-status" role="status">Loading saved runs…</p>
     <section class="run-list" aria-labelledby="run-list-heading">
-      <h2 id="run-list-heading">Run library</h2>
+      <div class="run-list-heading">
+        <h2 id="run-list-heading">Run library</h2>
+        <label class="run-sort" for="run-sort">
+          Sort by
+          <select id="run-sort">
+            <option value="phase">Phase (V0 to V7)</option>
+            <option value="newest">Newest first</option>
+          </select>
+        </label>
+      </div>
       <div class="run-table-wrap">
         <table id="run-table">
           <thead>
@@ -43,14 +52,26 @@
     <section id="run-detail" class="run-detail" aria-live="polite" hidden>
       <div class="detail-heading">
         <div><h2 id="detail-name"></h2><p id="detail-meta"></p></div>
-        <a id="detail-factory" class="site-link" href="">Open in Factory Display</a>
+        <div class="detail-actions">
+          <a id="detail-factory" class="site-link" href="">Open in Factory Display</a>
+          <button type="button" id="delete-run">Delete saved run</button>
+        </div>
       </div>
       <dl id="detail-metrics" class="detail-metrics"></dl>
       <p id="detail-notes" hidden></p>
       <section class="saved-curve" aria-labelledby="detail-curve-heading">
         <h3 id="detail-curve-heading">Learning curve</h3>
-        <canvas id="detail-curve" width="960" height="224" role="img" aria-label="Training return by episode"></canvas>
-        <p id="detail-curve-caption"></p>
+        <figure>
+          <canvas id="detail-curve" width="960" height="224" role="img" aria-label="Training return by episode" aria-describedby="detail-curve-description"></canvas>
+          <figcaption id="detail-curve-description">
+            <ul id="detail-curve-key" class="chart-key" aria-label="Chart legend">
+              <li class="chart-key-dot">Episode return</li>
+              <li class="chart-key-trend">25-episode rolling average</li>
+              <li class="chart-key-zero">Zero return</li>
+            </ul>
+            <p id="detail-curve-caption"></p>
+          </figcaption>
+        </figure>
       </section>
       <div class="detail-columns">
         <section aria-labelledby="detail-settings-heading">

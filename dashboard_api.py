@@ -7,16 +7,21 @@ from itertools import product
 import json
 from uuid import uuid4
 
-from agents import FleetPPOSettings, policy_snapshot, restore_policy
+from agents import FleetPPOSettings, PPOSettings, policy_snapshot, restore_policy
 from fleet import (
-    FLEET_CASES, FLEET_CHARGERS, FLEET_Q_LEARNING_DEFAULTS, FLEET_STANDARD_CASES,
+    FLEET_CASES, FLEET_CHARGERS, FLEET_Q_LEARNING_DEFAULTS, FLEET_STANDARD_CASES, FLEET_TRAINING_PROTOCOLS,
     FleetRun, fleet_reference,
 )
-from fulfillment import CASES as SHIFT_CASES, CELLS as SHIFT_CELLS, QUEUE_BAYS, SHIFT_TICKS, FulfillmentRun, fulfillment_reference
+from fulfillment import (
+    CASES as SHIFT_CASES, CELLS as SHIFT_CELLS, QUEUE_BAYS, SARSA_MAX_UPDATE_STEPS, SHIFT_TICKS,
+    FulfillmentRun, FulfillmentSandbox, fulfillment_reference,
+)
+from study_evaluation import evaluate_study_policy
 from warehouse import (
-    AGENTS, BATTERY_CAPACITY, BATTERY_STARTS, CHARGER, DOCK, ENERGY_SCALE, EXPLORATION_DEFAULTS,
-    FLOOR_PLANS, HELD_OUT_LAYOUT, HORIZON, LAYOUT, PACKING_STATION, PICK_BAYS, REPLENISHMENT_ROUTE,
-    REPLENISHMENT_STEP, START, TABULAR_DEFAULTS, TrainingRun, demo_route, shared_aisle_previews,
+    AGENTS, BATTERY_CAPACITY, BATTERY_PROTOCOLS, BATTERY_STARTS, CHARGER, CHARGE_BUCKET_MAX, DOCK, ENERGY_SCALE, EXPLORATION_DEFAULTS,
+    FLOOR_PLANS, HELD_OUT_LAYOUT, HORIZON, LAYOUT, LAYOUT_BATTERY_PROTOCOLS, PACKING_STATION, PICK_BAYS, REPLENISHMENT_ROUTE,
+    REPLENISHMENT_STEP, START, TABULAR_DEFAULTS, TRANSFER_FLOOR, TRANSFER_LAYOUT, TrainingRun,
+    demo_route, generated_layouts, offset_training_layouts, shared_aisle_previews,
 )
 
 
@@ -37,6 +42,7 @@ INTEGER_HYPERPARAMETERS = ("epochs", "rollout_episodes")
 FLEET_PPO_DEFAULTS = asdict(FleetPPOSettings())
 MIN_REWARD_WEIGHT = 0
 MAX_REWARD_WEIGHT = 1000
+MAX_EPISODES = 24000
 
 
 def training_hyperparameters():
@@ -48,9 +54,12 @@ def training_hyperparameters():
             if name in defaults
         ]
         for algorithm, defaults in {
-            **TABULAR_DEFAULTS, "dqn": EXPLORATION_DEFAULTS, "fleet:ppo": FLEET_PPO_DEFAULTS,
+            **TABULAR_DEFAULTS, "dqn": EXPLORATION_DEFAULTS, "ppo": asdict(PPOSettings()), "fleet:ppo": FLEET_PPO_DEFAULTS,
         }.items()
     }
+    for field in fields["ppo"]:
+        if field["name"] in ("actor_learning_rate", "critic_learning_rate"):
+            field["max"] = 1
     for field in fields["q_learning"]:
         fleet_default = FLEET_Q_LEARNING_DEFAULTS[field["name"]]
         if fleet_default != field["default"]:
@@ -72,6 +81,9 @@ def warehouse_payload():
         "pick_bays": PICK_BAYS, "stocked_racks_demo": demo_route(order="CARTON"),
         "charger": CHARGER, "battery_capacity": BATTERY_CAPACITY / ENERGY_SCALE,
         "battery_starts": {case: charge / ENERGY_SCALE for case, charge in BATTERY_STARTS.items()},
+        "charge_bucket_max": CHARGE_BUCKET_MAX,
+        "max_episodes": MAX_EPISODES,
+        "sarsa_max_update_steps": SARSA_MAX_UPDATE_STEPS,
         "charging_demos": {case: demo_route(order="CARTON", battery_case=case) for case in BATTERY_STARTS},
         "packing_station": PACKING_STATION,
         "packing_demos": {
@@ -88,6 +100,13 @@ def warehouse_payload():
                 },
             }
             for layout, floor in FLOOR_PLANS.items()
+        },
+        "generated_floors": {
+            layout: {"name": floor.name, "cells": floor.cells, "charger": floor.start, "dock": floor.dock,
+                     "packing_station": floor.packing_station, "pick_bays": floor.pick_bays}
+            for layout, (floor, _) in {
+                **generated_layouts(), **offset_training_layouts(), TRANSFER_LAYOUT: (TRANSFER_FLOOR, None),
+            }.items()
         },
         "shared_aisles": {
             "parking": REPLENISHMENT_ROUTE[0], "replenishment_bay": REPLENISHMENT_ROUTE[REPLENISHMENT_STEP],
@@ -115,7 +134,7 @@ def run_type_for(environment):
 def resolve_reward_weights(payload, defaults):
     weights = payload.get("reward_weights", {})
     if not isinstance(weights, dict) or weights.keys() - asdict(defaults).keys():
-        raise ValueError("Use delivery_reward, time_cost, energy_cost, blocked_cost, or failure_cost for reward weights.")
+        raise ValueError(f"Use the supported reward weights: {', '.join(asdict(defaults))}.")
     for value in weights.values():
         if type(value) not in (int, float) or not MIN_REWARD_WEIGHT <= value <= MAX_REWARD_WEIGHT:
             raise ValueError(f"Enter reward weights from {MIN_REWARD_WEIGHT:,} to {MAX_REWARD_WEIGHT:,}.")
@@ -129,8 +148,8 @@ def training_config(payload):
     environment = payload.get("environment", "navigation")
     if not isinstance(environment, str):
         raise ValueError("Choose a supported warehouse environment.")
-    if type(episodes) is not int or not 25 <= episodes <= 3000:
-        raise ValueError("Enter an episode count from 25 to 3,000.")
+    if type(episodes) is not int or not 25 <= episodes <= MAX_EPISODES:
+        raise ValueError(f"Enter an episode count from 25 to {MAX_EPISODES:,}.")
     if type(seed) is not int or not 0 <= seed <= 2**32 - 1:
         raise ValueError("Enter a seed from 0 to 4,294,967,295.")
     if not isinstance(algorithm, str) or algorithm not in AGENTS:
@@ -146,20 +165,99 @@ def training_config(payload):
         "round_trip": False, "environment": environment,
         "reward_weights": resolve_reward_weights(payload, run_type_for(environment).reward_weights),
     }
+    if environment in ("navigation", "stocked_racks", "charging_dock") and config["reward_weights"].packing_reward:
+        raise ValueError("Packing rewards require a packing environment.")
+    if environment == "navigation" and config["reward_weights"].pickup_reward:
+        raise ValueError("Pickup rewards require an environment with item pickup.")
+    if environment in ("navigation", "stocked_racks") and config["reward_weights"].charge_reward:
+        raise ValueError("Recharge rewards require an environment with batteries.")
+    if environment in ("navigation", "stocked_racks", FulfillmentRun.environment) and config["reward_weights"].top_up_reward:
+        raise ValueError("Episode top-up rewards are available in V2–V6.")
     battery_protocol_environments = {
         "charging_dock", "pack_and_stage", "multiple_layouts", "shared_aisles", FleetRun.environment,
     }
     if environment in battery_protocol_environments:
         battery_protocol = payload.get("battery_protocol", "full")
-        if battery_protocol not in ("full", "low"):
-            raise ValueError("Choose the full-charge standard run or the low-charge trial.")
+        protocols = FLEET_TRAINING_PROTOCOLS if environment == FleetRun.environment else BATTERY_PROTOCOLS
+        if environment == "multiple_layouts":
+            protocols = LAYOUT_BATTERY_PROTOCOLS
+        if not isinstance(battery_protocol, str) or battery_protocol not in protocols:
+            raise ValueError("Choose a starting-charge protocol supported by this environment.")
         config["battery_protocol"] = battery_protocol
     elif "battery_protocol" in payload:
         raise ValueError("Starting-charge protocols are unavailable in this environment.")
-    if environment in ("charging_dock", "pack_and_stage") or "warm_start" in payload:
-        config["warm_start"] = payload.get("warm_start", False)
+    if "charge_bucket" in payload:
+        if environment not in battery_protocol_environments or environment == FleetRun.environment or algorithm == "dqn":
+            raise ValueError("Charge bands require a battery-enabled single-robot learner that uses a table.")
+        value = payload["charge_bucket"]
+        if type(value) is not int or not 0 <= value <= CHARGE_BUCKET_MAX:
+            raise ValueError(f"Use a whole number from 0 to {CHARGE_BUCKET_MAX} for battery charge bands.")
+        if value:
+            config["charge_bucket"] = value
     if environment == "multiple_layouts" or "layout_training" in payload:
         config["layout_training"] = payload.get("layout_training", "original")
+    if "compact_observation" in payload:
+        value = payload["compact_observation"]
+        if type(value) is not bool or environment not in ("multiple_layouts", "shared_aisles", FleetRun.environment):
+            raise ValueError("Compact observations are available in V4–V6 as a true or false setting.")
+        if value:
+            config["compact_observation"] = True
+    if "select_fleet_checkpoint" in payload:
+        value = payload["select_fleet_checkpoint"]
+        if type(value) is not bool or environment != FleetRun.environment:
+            raise ValueError("Fleet development checkpoint selection is available in V6.")
+        if value:
+            config["select_fleet_checkpoint"] = True
+    if "select_layout_checkpoint" in payload:
+        value = payload["select_layout_checkpoint"]
+        if type(value) is not bool or environment != "multiple_layouts":
+            raise ValueError("Layout development checkpoint selection is available in V4.")
+        if value:
+            config["select_layout_checkpoint"] = True
+    if "factored_layout_ppo" in payload:
+        value = payload["factored_layout_ppo"]
+        if type(value) is not bool or environment != "multiple_layouts" or algorithm != "ppo":
+            raise ValueError("Factored layout preferences are available in V4 PPO.")
+        if value:
+            config["factored_layout_ppo"] = True
+    for flag in ("local_peer_state", "individual_rewards"):
+        if flag in payload:
+            value = payload[flag]
+            allowed = environment == FulfillmentRun.environment and algorithm in TABULAR_DEFAULTS
+            if flag == "individual_rewards":
+                allowed |= environment == FleetRun.environment
+            if not allowed or type(value) is not bool:
+                raise ValueError(f"Use a supported true or false value for {flag}.")
+            if value:
+                config[flag] = True
+    if "varied_shift_charge" in payload:
+        value = payload["varied_shift_charge"]
+        if environment != FulfillmentRun.environment or type(value) is not bool:
+            raise ValueError("Varied shift charges are available in V7 as a true or false setting.")
+        if value:
+            config["varied_shift_charge"] = True
+    if "sarsa_update_steps" in payload:
+        value = payload["sarsa_update_steps"]
+        if environment != FulfillmentRun.environment or algorithm != "sarsa":
+            raise ValueError("SARSA update steps are available in V7 for SARSA.")
+        if type(value) is not int or not 1 <= value <= SARSA_MAX_UPDATE_STEPS:
+            raise ValueError(f"Use 1 to {SARSA_MAX_UPDATE_STEPS} SARSA update steps.")
+        if value != 1:
+            config["sarsa_update_steps"] = value
+    if "factored_sarsa" in payload:
+        value = payload["factored_sarsa"]
+        if environment != FulfillmentRun.environment or algorithm != "sarsa" or type(value) is not bool:
+            raise ValueError("Factored action values are available in V7 for SARSA as a true or false setting.")
+        if value:
+            if config.get("sarsa_update_steps", 1) != 1:
+                raise ValueError("Factored SARSA uses one-step updates.")
+            config["factored_sarsa"] = True
+    if "select_v7_checkpoint" in payload:
+        value = payload["select_v7_checkpoint"]
+        if type(value) is not bool or (value and not config.get("factored_sarsa")):
+            raise ValueError("Development checkpoint selection requires factored SARSA.")
+        if value:
+            config["select_v7_checkpoint"] = True
     fleet = environment in (FleetRun.environment, FulfillmentRun.environment)
     schema_key = "fleet:ppo" if fleet and algorithm == "ppo" else algorithm
     for field in training_hyperparameters().get(schema_key, ()):
@@ -180,11 +278,11 @@ def evaluation_agents(run):
     return (run.policy,) if run.policy is not None else run.agents
 
 
-def factory_evaluation(archive, case_index, sample):
+def factory_saved_run(archive):
     if not isinstance(archive, dict):
         raise ValueError("Open a saved training run first.")
     snapshot = archive.get("policy")
-    if not isinstance(snapshot, dict) or snapshot.get("version") != 1:
+    if not isinstance(snapshot, dict) or snapshot.get("version") not in (1, 2):
         raise ValueError("This run has a recorded replay. Save a new run to evaluate its policy live.")
     config = archive.get("config")
     replay = archive.get("replay")
@@ -197,8 +295,7 @@ def factory_evaluation(archive, case_index, sample):
     if not isinstance(recorded, dict) or not isinstance(floor, dict):
         raise ValueError("The saved run is missing its evaluation scenario.")
     config = training_config(config)
-    config["warm_start"] = False
-    run = run_type_for(config["environment"])(**config)
+    run = run_type_for(config["environment"])(**config, _legacy_policy=snapshot["version"] == 1)
     run.history = history
     agents = evaluation_agents(run)
     maximum_size = 96 * 1024 * 1024
@@ -217,7 +314,12 @@ def factory_evaluation(archive, case_index, sample):
         raise ValueError("This run has an incompatible saved policy.")
     for agent, values in zip(agents, weights):
         restore_policy(agent, values)
+    return run, replay, floor
 
+
+def factory_evaluation(archive, case_index, sample):
+    run, replay, floor = factory_saved_run(archive)
+    recorded = replay["result"]
     samples = 1
     if isinstance(run, FleetRun):
         cases = run.cases
@@ -268,18 +370,42 @@ def factory_evaluation(archive, case_index, sample):
     }
 
 
+def factory_sandbox(archive):
+    run = None
+    if archive is not None:
+        run, _, _ = factory_saved_run(archive)
+        if not isinstance(run, FulfillmentRun):
+            raise ValueError("Choose a saved V7 policy for the Live Sandbox.")
+    sandbox = FulfillmentSandbox(run)
+    return sandbox, {
+        "floor": {
+            "name": "Fulfillment floor", "cells": SHIFT_CELLS, "dock": DOCK, "charger": CHARGER,
+            "packing_station": PACKING_STATION, "pick_bays": PICK_BAYS,
+        },
+        "items": list(PICK_BAYS),
+        "parcel_limit": sandbox.parcel_limit,
+    }
+
+
 class DashboardSession:
     def __init__(self):
         self.run = None
         self.run_id = None
+        self.run_config = None
         self.last_batch = None
         self.factory_sessions = OrderedDict()
 
     def dispatch(self, action, payload):
         if action == "factory-start":
-            steps, result = factory_evaluation(payload.get("archive"), payload.get("scenario"), payload.get("sample", 0))
+            if payload.get("sandbox") is True:
+                steps, result = factory_sandbox(payload.get("archive"))
+                frame = steps.frame()
+            else:
+                steps, result = factory_evaluation(
+                    payload.get("archive"), payload.get("scenario"), payload.get("sample", 0),
+                )
+                frame = next(steps)
             evaluation_id = uuid4().hex
-            frame = next(steps)
             self.factory_sessions[evaluation_id] = (steps, frame, None)
             if len(self.factory_sessions) > 16:
                 self.factory_sessions.popitem(last=False)
@@ -293,7 +419,10 @@ class DashboardSession:
             if type(cursor) is not int or cursor not in (frame["tick"], frame["tick"] - 1):
                 raise ValueError("The evaluation is out of sync. Restart it to continue.")
             if result is None and cursor == frame["tick"]:
-                frame = next(steps)
+                if isinstance(steps, FulfillmentSandbox):
+                    frame = steps.step(payload.get("parcels", []))
+                else:
+                    frame = next(steps)
                 if frame["outcome"] != "running":
                     try:
                         next(steps)
@@ -307,17 +436,13 @@ class DashboardSession:
             run_type = run_type_for(config["environment"])
             self.run = run_type(**config)
             config["reward_weights"] = asdict(self.run.reward_weights)
+            config["training_protocol"] = "scratch"
             if config["environment"] in ("charging_dock", "pack_and_stage", "multiple_layouts", "shared_aisles",
                                          FleetRun.environment, FulfillmentRun.environment):
                 config["battery_capacity"] = BATTERY_CAPACITY / ENERGY_SCALE
             self.run_id = uuid4().hex
+            self.run_config = config
             self.last_batch = None
-            if config["environment"] in ("charging_dock", "pack_and_stage"):
-                config.update(
-                    target_episodes=self.run.total,
-                    pretraining_episodes=self.run.pretraining_episodes,
-                    pretraining_ticks=self.run.pretraining_ticks,
-                )
             return {"run_id": self.run_id, "config": config}
         if self.run is None or payload.get("run_id") != self.run_id:
             raise LookupError("Unknown run")
@@ -326,7 +451,7 @@ class DashboardSession:
                 raise ValueError("Finish training before saving a runnable policy.")
             weights = [policy_snapshot(agent) for agent in evaluation_agents(self.run)]
             serialized = json.dumps(weights, separators=(",", ":"), allow_nan=False).encode("utf-8")
-            return {"version": 1, "weights_gzip": b64encode(compress(serialized, compresslevel=3)).decode("ascii")}
+            return {"version": 2, "weights_gzip": b64encode(compress(serialized, compresslevel=3)).decode("ascii")}
         if action == "advance":
             cursor = payload.get("cursor")
             if self.last_batch is not None and cursor == self.last_batch[0]:
@@ -336,6 +461,11 @@ class DashboardSession:
             result = self.run.advance(10)
             self.last_batch = (cursor, result)
             return result
+        if action == "study-evaluate":
+            if len(self.run.history) != self.run.total:
+                raise ValueError("Complete training before running the study evaluation.")
+            return evaluate_study_policy(self.run_config["environment"], self.run, self.run_config["seed"],
+                                         payload.get("panel"))
         if action == "evaluate":
             if not isinstance(self.run, FleetRun) or len(self.run.history) != self.run.total:
                 raise ValueError("Complete fleet training before evaluating a tuning run.")

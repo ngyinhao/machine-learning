@@ -1,5 +1,6 @@
 const assets = __STATIC_ASSETS__;
 const maximumBytes = 12 * 1024 * 1024;
+const maximumEpisodes = 24000;
 const runIdPattern = /^[a-f0-9]{32}$/;
 const phases = [
   "navigation", "stocked_racks", "charging_dock", "pack_and_stage", "multiple_layouts",
@@ -44,7 +45,7 @@ function validArchive(archive) {
     && typeof archive.name === "string" && archive.name.trim().length > 0 && archive.name.trim().length <= 80
     && typeof archive.notes === "string" && archive.notes.length <= 1000
     && Array.isArray(archive.history) && archive.history.length === summary?.episodes
-    && Number.isInteger(summary.episodes) && summary.episodes > 0 && summary.episodes <= 3000
+    && Number.isInteger(summary.episodes) && summary.episodes > 0 && summary.episodes <= maximumEpisodes
     && Array.isArray(archive.factory?.floor?.cells) && archive.factory.floor.cells.length === 10
     && Array.isArray(archive.replay?.frames) && archive.replay.frames.length > 1
     && typeof archive.provenance?.simulator_sha256 === "string"
@@ -110,6 +111,17 @@ async function getRun(env, owner, id) {
   return json({ ...metadata, archive: await archive.json() });
 }
 
+async function deleteRun(env, owner, id) {
+  const record = await env.RUNS_DB.prepare(
+    "SELECT archive_key FROM saved_runs WHERE owner_id = ? AND id = ?",
+  ).bind(owner, id).first();
+  if (!record) return errorResponse("Saved run not found.", 404);
+  await env.RUN_ARCHIVES.delete(record.archive_key);
+  await env.RUNS_DB.prepare("DELETE FROM saved_runs WHERE owner_id = ? AND id = ?")
+    .bind(owner, id).run();
+  return json({ deleted: true });
+}
+
 export default {
   async fetch(request, env) {
     const { pathname } = new URL(request.url);
@@ -120,10 +132,10 @@ export default {
         if (pathname === "/api/runs") {
           if (request.method === "GET") return await listRuns(env, owner);
           if (request.method === "POST") return await saveRun(request, env, owner);
-        } else if (request.method === "GET") {
+        } else if (request.method === "GET" || request.method === "DELETE") {
           const id = pathname.slice("/api/runs/".length);
-          if (runIdPattern.test(id)) return await getRun(env, owner, id);
-          return errorResponse("Saved run not found.", 404);
+          if (!runIdPattern.test(id)) return errorResponse("Saved run not found.", 404);
+          return request.method === "DELETE" ? await deleteRun(env, owner, id) : await getRun(env, owner, id);
         }
         return errorResponse("Method not allowed.", 405);
       } catch (error) {

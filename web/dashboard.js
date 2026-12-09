@@ -50,8 +50,18 @@ const hasFleet = (environment) => environment === "two_learning_robots" || hasSh
 const hasPacking = (environment) => environment === "pack_and_stage" || hasLayouts(environment) || hasSharedAisles(environment);
 const hasBattery = (environment) => environment === "charging_dock" || hasPacking(environment);
 const usesBatteryProtocol = (environment) => hasBattery(environment) || environment === "two_learning_robots";
+const usesChargeBands = (environment, algorithm) => hasBattery(environment) && algorithm !== "dqn";
+const usesLocalPeerState = (environment, algorithm) => hasShift(environment) && ["q_learning", "sarsa"].includes(algorithm);
+const usesCompactObservation = (environment) => hasLayouts(environment) || hasSharedAisles(environment)
+  || environment === "two_learning_robots";
+const usesOperationsPanels = (environment) => hasPacking(environment) || environment === "two_learning_robots";
+const usesGeneratedFloors = (protocol) => ["generated", "generated_offset"].includes(protocol);
+const usesVariedCharge = (environment) => hasBattery(environment) || environment === "two_learning_robots";
+const usesIndividualRewards = (environment, algorithm) => environment === "two_learning_robots"
+  || usesLocalPeerState(environment, algorithm);
+const usesSarsaUpdateSteps = (environment, algorithm) => hasShift(environment) && algorithm === "sarsa";
+const previewBattery = (protocol) => protocol === "low" ? "low" : "full";
 const selectedBatteryProtocols = new Map();
-const selectedTrainingStarts = new Map();
 const batteryStatusText = (charge, capacity) =>
   `Battery ${number(charge)} / ${number(capacity)} units (${number(100 * charge / capacity, 0)}%)`;
 const layoutSuffix = (result) => result.layout ? ` · ${floorPlan(result.layout).name}` : "";
@@ -103,6 +113,7 @@ let runId;
 let runConfig;
 let tunedEvaluation;
 let replayComparison;
+let studyEvaluation;
 let total = byId("episodes").valueAsNumber;
 let status = "Loading";
 let pending = false;
@@ -196,6 +207,7 @@ function archiveFloor(replay) {
   if (hasShift(runConfig.environment)) return world.fulfillment.floor;
   const layout = replay.result.layout;
   if (layout && world.floor_plans[layout]) return world.floor_plans[layout];
+  if (layout && world.generated_floors?.[layout]) return world.generated_floors[layout];
   return {
     name: "Original",
     cells: world.layout,
@@ -292,9 +304,48 @@ function hyperparameterFieldsFor(environment, algorithm) {
     ?? hyperparameterSchema[algorithm] ?? [];
 }
 
+function showSarsaSettings(environment, algorithm) {
+  const available = usesSarsaUpdateSteps(environment, algorithm);
+  byId("sarsa-values-setting").hidden = !available;
+  byId("sarsa-values").disabled = !available;
+  const multiStep = available && byId("sarsa-values").value !== "factored";
+  byId("sarsa-update-setting").hidden = !multiStep;
+  byId("sarsa-update-steps").disabled = !multiStep;
+  const checkpoint = available && !multiStep;
+  byId("v7-checkpoint-setting").hidden = !checkpoint;
+  byId("v7-checkpoint").disabled = !checkpoint;
+}
+
+byId("sarsa-values").addEventListener("change", () => {
+  showSarsaSettings(byId("environment").value, byId("algorithm").value);
+});
+
+function showLayoutCheckpoint(environment) {
+  const enabled = hasLayouts(environment) && usesGeneratedFloors(byId("layout-training").value);
+  byId("layout-checkpoint-setting").hidden = !enabled;
+  byId("layout-checkpoint").disabled = !enabled;
+}
+
+byId("layout-training").addEventListener("change", () => {
+  if (usesGeneratedFloors(byId("layout-training").value)) byId("compact-observation").value = "compact";
+  showLayoutCheckpoint(byId("environment").value);
+});
+
 function showHyperparameters() {
   const algorithm = byId("algorithm").value;
   const environment = byId("environment").value;
+  const chargeBands = usesChargeBands(environment, algorithm);
+  byId("charge-bucket-setting").hidden = !chargeBands;
+  byId("charge-bucket").disabled = !chargeBands;
+  const compact = usesCompactObservation(environment);
+  byId("compact-observation-setting").hidden = !compact;
+  byId("compact-observation").disabled = !compact;
+  showLayoutCheckpoint(environment);
+  byId("layout-ppo-setting").hidden = !hasLayouts(environment) || algorithm !== "ppo";
+  byId("local-peer-setting").hidden = !usesLocalPeerState(environment, algorithm);
+  byId("reward-assignment-setting").hidden = !usesIndividualRewards(environment, algorithm);
+  byId("fleet-checkpoint-setting").hidden = environment !== "two_learning_robots";
+  showSarsaSettings(environment, algorithm);
   const fleet = hasFleet(environment);
   const key = hyperparameterKey();
   const fields = hyperparameterFieldsFor(environment, algorithm);
@@ -358,6 +409,22 @@ function showRewardWeights() {
     ["blocked_cost", "Blocked move cost", blocked],
     ["failure_cost", "Failure cost", failure],
   ];
+  if (environment !== "navigation") {
+    terms.push(["pickup_reward", "Correct pickup reward", "Once when an AMR picks up the assigned item."]);
+  }
+  if (!["navigation", "stocked_racks", "charging_dock"].includes(environment)) {
+    terms.push(["packing_reward", "Packing completion reward", "Once when the order finishes packing."]);
+  }
+  if (shift) {
+    terms.push(["queue_reward", "Packing queue arrival reward", "Once when a picked order joins the packing queue."]);
+    terms.push(["return_reward", "Return to charger reward", "Once when an AMR returns after staging an order."]);
+  }
+  if (hasBattery(environment) || fleet) {
+    terms.push(["charge_reward", "Battery recharge reward", "Per unit of battery charge actually restored."]);
+  }
+  if (hasBattery(environment) || environment === "two_learning_robots") {
+    terms.push(["top_up_reward", "Battery top-up reward", "Per unit above the highest charge previously reached in the episode."]);
+  }
   const edits = rewardWeightEdits.get(environment) ?? {};
   rewardWeightEdits.set(environment, edits);
   const fields = terms.map(([name, label, description]) => ({
@@ -366,12 +433,7 @@ function showRewardWeights() {
   showNumericFields(rewardWeightFields, "reward-weight", fields, edits);
 }
 
-function usesWarmStart(environment, algorithm) {
-  return (environment === "charging_dock" || environment === "pack_and_stage")
-    && (algorithm === "q_learning" || algorithm === "sarsa");
-}
-
-function updateEnvironmentNote(environment, algorithm) {
+function updateEnvironmentNote(environment) {
   const note = byId("environment-note");
   const environmentNotes = {
     navigation: "Deliver the loaded parcel to the dock within 100 ticks.",
@@ -383,14 +445,7 @@ function updateEnvironmentNote(environment, algorithm) {
     two_learning_robots: "Each AMR learns from its own observations and the shared reward for staging both orders.",
     continuous_fulfillment: "An 80-tick shift releases orders in waves. AMRs wait in marked bays for one packing slot.",
   };
-  const practiceNotes = {
-    charging_dock: "Training practices on V1 for the first half of the episodes.",
-    pack_and_stage: "The first half of training runs without battery limits.",
-  };
   note.textContent = environmentNotes[environment] ?? "";
-  if (usesWarmStart(environment, algorithm) && byId("warm-start").value === "warm") {
-    note.textContent += ` ${practiceNotes[environment]}`;
-  }
 }
 
 function updateEnvironmentSettings() {
@@ -400,13 +455,16 @@ function updateEnvironmentSettings() {
   const shared = hasSharedAisles(environment);
   const defaultAlgorithm = layouts || shared ? "dqn" : "q_learning";
   byId("algorithm").value = selectedAlgorithms.get(environment) ?? defaultAlgorithm;
-  byId("battery-protocol").value = selectedBatteryProtocols.get(environment) ?? "full";
-  byId("warm-start").value = selectedTrainingStarts.get(environment) ?? "scratch";
-  if (usesBatteryProtocol(environment)) byId("charge-preview").value = byId("battery-protocol").value;
-  updateEnvironmentNote(environment, byId("algorithm").value);
+  const protocol = byId("battery-protocol");
+  protocol.querySelector('option[value="mixed"]').disabled = !charging;
+  protocol.querySelector('option[value="varied"]').disabled = !usesVariedCharge(environment);
+  protocol.querySelector('option[value="varied_low"]').disabled = !layouts;
+  protocol.value = selectedBatteryProtocols.get(environment) ?? "full";
+  if (usesBatteryProtocol(environment)) byId("charge-preview").value = previewBattery(protocol.value);
+  updateEnvironmentNote(environment);
   byId("layout-training-setting").hidden = !layouts;
   byId("battery-protocol-setting").hidden = !usesBatteryProtocol(environment);
-  byId("warm-start-setting").hidden = !usesWarmStart(environment, byId("algorithm").value);
+  byId("shift-charge-setting").hidden = !hasShift(environment);
   byId("charge-preview-setting").hidden = !charging || (shared && byId("aisle-preview").value !== "carton");
   byId("preview-floor-setting").hidden = !layouts;
   byId("aisle-preview-setting").hidden = !shared;
@@ -431,6 +489,10 @@ function refreshControls() {
   rewardWeightSettings.disabled = settings.disabled;
   hyperparameterSettings.disabled = settings.disabled;
   byId("config-presets").disabled = settings.disabled;
+  byId("load-study-config").disabled = settings.disabled;
+  byId("study-evaluation").hidden = status !== "Complete";
+  byId("evaluate-study").disabled = pending || status !== "Complete";
+  byId("export-study").disabled = pending || !studyEvaluation;
   refreshTuningControls();
   const configurationNote = byId("configuration-note");
   configurationNote.hidden = !runId;
@@ -484,6 +546,7 @@ function refreshRunSummary() {
 function tuningKey(config) {
   return JSON.stringify([
     config.environment, config.algorithm, config.seed, config.episodes, config.battery_protocol, config.reward_weights,
+    config.compact_observation, config.individual_rewards, config.select_fleet_checkpoint,
   ]);
 }
 
@@ -837,6 +900,8 @@ function describeTick() {
   byId("cumulative-reward").textContent = signed(cumulativeRewards[tick]);
   for (const output of document.querySelectorAll("[data-term]")) {
     output.textContent = tick ? signed(frame.rewards[output.dataset.term] ?? 0) : "—";
+    const shiftTerm = output.closest("[data-shift-reward]");
+    if (shiftTerm) shiftTerm.hidden = !frame.shift;
   }
   const location = ([column, row]) => `column ${String.fromCharCode(65 + column)}, row ${row + 1}`;
   const aisleStatus = byId("aisle-status");
@@ -1176,7 +1241,13 @@ function refreshPresets(selected = "") {
       if (!key?.startsWith(prefix)) continue;
       try {
         const { name, values } = JSON.parse(localStorage.getItem(key));
-        if (typeof name === "string" && values && typeof values === "object") options.push(new Option(name, key));
+        if (typeof name === "string" && values && typeof values === "object") {
+          if (Object.hasOwn(values, "warm-start")) {
+            delete values["warm-start"];
+            localStorage.setItem(key, JSON.stringify({ name, values }));
+          }
+          options.push(new Option(name, key));
+        }
       } catch {
         continue;
       }
@@ -1277,9 +1348,7 @@ window.addEventListener("storage", (event) => {
 });
 refreshPresets();
 
-setup.addEventListener("submit", async (event) => {
-  event.preventDefault();
-  if (pending || status === "Training") return;
+function collectTrainingSettings() {
   const config = {
     episodes: byId("episodes").valueAsNumber,
     seed: byId("seed").valueAsNumber,
@@ -1290,7 +1359,235 @@ setup.addEventListener("submit", async (event) => {
   };
   if (hasLayouts(config.environment)) config.layout_training = byId("layout-training").value;
   if (usesBatteryProtocol(config.environment)) config.battery_protocol = byId("battery-protocol").value;
-  if (usesWarmStart(config.environment, config.algorithm)) config.warm_start = byId("warm-start").value === "warm";
+  if (usesChargeBands(config.environment, config.algorithm) && byId("charge-bucket").valueAsNumber) {
+    config.charge_bucket = byId("charge-bucket").valueAsNumber;
+  }
+  if (usesCompactObservation(config.environment) && byId("compact-observation").value === "compact") {
+    config.compact_observation = true;
+  }
+  if (usesGeneratedFloors(config.layout_training) && byId("layout-checkpoint").value === "development") {
+    config.select_layout_checkpoint = true;
+  }
+  if (hasLayouts(config.environment) && config.algorithm === "ppo" && byId("layout-ppo").value === "factored") {
+    config.factored_layout_ppo = true;
+  }
+  if (usesLocalPeerState(config.environment, config.algorithm) && byId("local-peer-state").value === "adjacent") {
+    config.local_peer_state = true;
+  }
+  if (usesIndividualRewards(config.environment, config.algorithm) && byId("reward-assignment").value === "individual") {
+    config.individual_rewards = true;
+  }
+  if (config.environment === "two_learning_robots" && byId("fleet-checkpoint").value === "development") {
+    config.select_fleet_checkpoint = true;
+  }
+  if (hasShift(config.environment) && byId("shift-charge").value === "varied") config.varied_shift_charge = true;
+  if (usesSarsaUpdateSteps(config.environment, config.algorithm)) {
+    if (byId("sarsa-values").value === "factored") {
+      config.factored_sarsa = true;
+      if (byId("v7-checkpoint").value === "development") config.select_v7_checkpoint = true;
+    }
+    else if (byId("sarsa-update-steps").valueAsNumber !== 1) {
+      config.sarsa_update_steps = byId("sarsa-update-steps").valueAsNumber;
+    }
+  }
+  return config;
+}
+
+byId("load-study-config").addEventListener("click", async () => {
+  const feedback = byId("study-config-status");
+  try {
+    const input = JSON.parse(byId("study-config").value);
+    const config = input?.config ?? input;
+    if (!config || typeof config !== "object" || Array.isArray(config)) {
+      throw new Error("Use a training configuration object.");
+    }
+    const environment = byId("environment");
+    const algorithm = byId("algorithm");
+    const panel = byId("study-panel");
+    const studyPanel = input.evaluation?.panel;
+    if (!Array.from(environment.options).some((option) => option.value === config.environment)
+      || !Array.from(algorithm.options).some((option) => option.value === config.algorithm)
+      || (Object.hasOwn(config, "training_protocol") && config.training_protocol !== "scratch")
+      || (Object.hasOwn(config, "round_trip") && config.round_trip !== false)
+      || !Number.isInteger(config.seed) || !Number.isInteger(config.episodes)) {
+      throw new Error("Use a supported scratch training configuration with a seed and episode count.");
+    }
+    const hyperparameters = hyperparameterFieldsFor(config.environment, config.algorithm);
+    const supported = new Set([
+      "environment", "algorithm", "seed", "episodes", "reward_weights", "round_trip", "training_protocol",
+      ...hyperparameters.map(({ name }) => name),
+    ]);
+    if (hasLayouts(config.environment)) {
+      supported.add("layout_training");
+      supported.add("select_layout_checkpoint");
+      if (config.algorithm === "ppo") supported.add("factored_layout_ppo");
+    }
+    if (hasShift(config.environment)) supported.add("varied_shift_charge");
+    if (usesSarsaUpdateSteps(config.environment, config.algorithm)) {
+      supported.add("sarsa_update_steps");
+      supported.add("factored_sarsa");
+      supported.add("select_v7_checkpoint");
+    }
+    if (usesBatteryProtocol(config.environment)) supported.add("battery_protocol");
+    if (usesChargeBands(config.environment, config.algorithm)) supported.add("charge_bucket");
+    if (usesCompactObservation(config.environment)) supported.add("compact_observation");
+    if (usesLocalPeerState(config.environment, config.algorithm)) supported.add("local_peer_state");
+    if (usesIndividualRewards(config.environment, config.algorithm)) supported.add("individual_rewards");
+    if (config.environment === "two_learning_robots") supported.add("select_fleet_checkpoint");
+    if (hasBattery(config.environment) || hasFleet(config.environment)) supported.add("battery_capacity");
+    const unknown = Object.keys(config).filter((name) => !supported.has(name));
+    if (unknown.length) throw new Error(`Unsupported training settings: ${unknown.join(", ")}.`);
+    for (const [name, selector] of [["layout_training", "layout-training"], ["battery_protocol", "battery-protocol"]]) {
+      if (Object.hasOwn(config, name) && !Array.from(byId(selector).options).some((option) => option.value === config[name])) {
+        throw new Error(`Invalid value for ${name}.`);
+      }
+    }
+    if (config.battery_protocol === "mixed" && !hasBattery(config.environment)
+      || config.battery_protocol === "varied" && !usesVariedCharge(config.environment)
+      || config.battery_protocol === "varied_low" && !hasLayouts(config.environment)) {
+      throw new Error("This starting-charge protocol is unavailable in this environment.");
+    }
+    if (Object.hasOwn(config, "charge_bucket") && (!Number.isInteger(config.charge_bucket)
+      || config.charge_bucket < 0 || config.charge_bucket > world.charge_bucket_max)) {
+      throw new Error("Invalid battery charge band width.");
+    }
+    if (Object.hasOwn(config, "local_peer_state") && typeof config.local_peer_state !== "boolean") {
+      throw new Error("Invalid peer position setting.");
+    }
+    if (Object.hasOwn(config, "compact_observation") && typeof config.compact_observation !== "boolean") {
+      throw new Error("Invalid policy observation setting.");
+    }
+    if (usesGeneratedFloors(config.layout_training) && !config.compact_observation) {
+      throw new Error("Generated training floors require the compact policy observation.");
+    }
+    if (Object.hasOwn(config, "select_layout_checkpoint") && (typeof config.select_layout_checkpoint !== "boolean"
+      || config.select_layout_checkpoint && !usesGeneratedFloors(config.layout_training))) {
+      throw new Error("Layout checkpoint selection requires generated training floors.");
+    }
+    if (Object.hasOwn(config, "factored_layout_ppo") && (typeof config.factored_layout_ppo !== "boolean"
+      || config.factored_layout_ppo && !config.compact_observation)) {
+      throw new Error("Factored layout preferences require the compact policy observation.");
+    }
+    if (Object.hasOwn(config, "individual_rewards") && typeof config.individual_rewards !== "boolean") {
+      throw new Error("Invalid reward assignment setting.");
+    }
+    if (Object.hasOwn(config, "select_fleet_checkpoint") && typeof config.select_fleet_checkpoint !== "boolean") {
+      throw new Error("Invalid fleet checkpoint setting.");
+    }
+    if (Object.hasOwn(config, "varied_shift_charge") && typeof config.varied_shift_charge !== "boolean") {
+      throw new Error("Invalid training shift starting battery setting.");
+    }
+    if (Object.hasOwn(config, "sarsa_update_steps") && (!Number.isInteger(config.sarsa_update_steps)
+      || config.sarsa_update_steps < 1 || config.sarsa_update_steps > world.sarsa_max_update_steps)) {
+      throw new Error("Invalid number of SARSA update steps.");
+    }
+    if (Object.hasOwn(config, "factored_sarsa") && typeof config.factored_sarsa !== "boolean") {
+      throw new Error("Invalid factored action value setting.");
+    }
+    if (config.factored_sarsa && (config.sarsa_update_steps ?? 1) !== 1) {
+      throw new Error("Factored SARSA uses one-step updates.");
+    }
+    if (Object.hasOwn(config, "select_v7_checkpoint")
+      && (typeof config.select_v7_checkpoint !== "boolean" || config.select_v7_checkpoint && !config.factored_sarsa)) {
+      throw new Error("Development checkpoint selection requires factored SARSA.");
+    }
+    if (Object.hasOwn(config, "battery_capacity") && config.battery_capacity !== world.battery_capacity) {
+      throw new Error("The configured battery capacity differs from this simulator.");
+    }
+    const rewardWeights = config.reward_weights;
+    if (!rewardWeights || typeof rewardWeights !== "object" || Array.isArray(rewardWeights)) {
+      throw new Error("Include the study reward weights.");
+    }
+    const rewardDefaults = world.reward_settings.defaults[config.environment];
+    const unsupportedWeights = Object.keys(rewardWeights).filter((name) => !Object.hasOwn(rewardDefaults, name)
+      || (name === "pickup_reward" && config.environment === "navigation" && rewardWeights[name] !== 0)
+      || (name === "packing_reward" && ["navigation", "stocked_racks", "charging_dock"].includes(config.environment)
+        && rewardWeights[name] !== 0)
+      || (name === "charge_reward" && !hasBattery(config.environment) && !hasFleet(config.environment)
+        && rewardWeights[name] !== 0)
+      || (name === "top_up_reward" && !hasBattery(config.environment) && config.environment !== "two_learning_robots"
+        && rewardWeights[name] !== 0));
+    if (unsupportedWeights.length) throw new Error(`Unsupported reward weights: ${unsupportedWeights.join(", ")}.`);
+    if (studyPanel !== undefined && !Array.from(panel.options).some((option) => option.value === studyPanel)) {
+      throw new Error("The study evaluation panel is unavailable.");
+    }
+    if (studyPanel?.startsWith("charging-") && config.environment !== "charging_dock") {
+      throw new Error("The additional charging validation cases are available in V2.");
+    }
+    if (studyPanel?.startsWith("operations-") && !usesOperationsPanels(config.environment)) {
+      throw new Error("The operations study panels are available in V3–V6.");
+    }
+    if (studyPanel === "traffic-validation" && !hasSharedAisles(config.environment)) {
+      throw new Error("The reserved traffic validation cases are available in V5.");
+    }
+    if (["layout-validation", "offset-transfer"].includes(studyPanel) && !hasLayouts(config.environment)) {
+      throw new Error("The reserved layout validation cases are available in V4.");
+    }
+    if (input.provenance?.simulator_sha256 !== undefined) {
+      const response = await fetch("/provenance.json");
+      if (!response.ok) throw new Error("Could not verify the simulator version.");
+      const current = await response.json();
+      if (input.provenance.simulator_sha256 !== current.simulator_sha256) {
+        throw new Error("These settings were recorded with a different simulator version.");
+      }
+      if (settings.disabled) throw new Error("Finish the current training action and try again.");
+    }
+    environment.value = config.environment;
+    environment.dispatchEvent(new Event("change"));
+    algorithm.value = config.algorithm;
+    algorithm.dispatchEvent(new Event("change"));
+    byId("episodes").value = config.episodes;
+    byId("seed").value = config.seed;
+    byId("charge-bucket").value = config.charge_bucket ?? 0;
+    byId("compact-observation").value = config.compact_observation ? "compact" : "standard";
+    byId("local-peer-state").value = config.local_peer_state ? "adjacent" : "full";
+    byId("reward-assignment").value = config.individual_rewards ? "individual" : "team";
+    byId("fleet-checkpoint").value = config.select_fleet_checkpoint ? "development" : "final";
+    byId("shift-charge").value = config.varied_shift_charge ? "varied" : "full";
+    byId("sarsa-values").value = config.factored_sarsa ? "factored" : "single";
+    byId("v7-checkpoint").value = config.select_v7_checkpoint ? "development" : "final";
+    byId("sarsa-update-steps").value = config.sarsa_update_steps ?? 1;
+    showSarsaSettings(config.environment, config.algorithm);
+    if (hasLayouts(config.environment)) {
+      byId("layout-training").value = config.layout_training ?? "original";
+      byId("layout-checkpoint").value = config.select_layout_checkpoint ? "development" : "final";
+      byId("layout-ppo").value = config.factored_layout_ppo ? "factored" : "single";
+      showLayoutCheckpoint(config.environment);
+    }
+    if (usesBatteryProtocol(config.environment)) {
+      const battery = byId("battery-protocol");
+      battery.value = config.battery_protocol ?? "full";
+      battery.dispatchEvent(new Event("change"));
+    }
+    const loadNumbers = (container, values) => {
+      for (const field of container.querySelectorAll("input")) {
+        if (!Object.hasOwn(values, field.name)) throw new Error(`The configuration is missing ${field.name}.`);
+        field.value = values[field.name];
+        if (!field.validity.valid) throw new Error(`Invalid value for ${field.name}.`);
+        field.dispatchEvent(new Event("input"));
+      }
+    };
+    loadNumbers(rewardWeightFields, {
+      pickup_reward: 0, packing_reward: 0, queue_reward: 0, return_reward: 0, charge_reward: 0, top_up_reward: 0,
+      ...rewardWeights,
+    });
+    const importedParameters = config.algorithm === "ppo" && !hasFleet(config.environment)
+      ? { ...Object.fromEntries(hyperparameters.map(({ name, default: value }) => [name, value])), ...config }
+      : config;
+    loadNumbers(hyperparameterFields, importedParameters);
+    if (!byId("episodes").validity.valid || !byId("seed").validity.valid) throw new Error("Check the episode count and seed.");
+    if (studyPanel !== undefined) panel.value = studyPanel;
+    feedback.textContent = `Loaded the settings for seed ${config.seed}. Start training to reproduce this policy.`;
+    refreshRunSummary();
+  } catch (error) {
+    feedback.textContent = `Could not load study settings. ${error.message}`;
+  }
+});
+
+setup.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (pending || status === "Training") return;
+  const config = collectTrainingSettings();
   const previousStatus = status;
   configDialog.close();
   pending = true;
@@ -1301,12 +1598,34 @@ setup.addEventListener("submit", async (event) => {
     const result = await request("start", config);
     runId = result.run_id;
     runConfig = result.config;
+    const panel = byId("study-panel");
+    for (const option of panel.querySelectorAll('option[value^="charging-"]')) {
+      option.hidden = runConfig.environment !== "charging_dock";
+      if (option.hidden && panel.value === option.value) panel.value = "replication";
+    }
+    for (const option of panel.querySelectorAll('option[value^="operations-"]')) {
+      option.hidden = !usesOperationsPanels(runConfig.environment);
+      if (option.hidden && panel.value === option.value) panel.value = "replication";
+    }
+    const trafficValidation = panel.querySelector('option[value="traffic-validation"]');
+    trafficValidation.hidden = !hasSharedAisles(runConfig.environment);
+    if (trafficValidation.hidden && panel.value === trafficValidation.value) panel.value = "replication";
+    const layoutValidation = panel.querySelector('option[value="layout-validation"]');
+    layoutValidation.hidden = !hasLayouts(runConfig.environment);
+    if (layoutValidation.hidden && panel.value === layoutValidation.value) panel.value = "replication";
+    const offsetTransfer = panel.querySelector('option[value="offset-transfer"]');
+    offsetTransfer.hidden = !hasLayouts(runConfig.environment);
+    if (offsetTransfer.hidden && panel.value === offsetTransfer.value) panel.value = "replication";
+    const shiftDevelopment = panel.querySelector('option[value="shift-development"]');
+    shiftDevelopment.hidden = !hasShift(runConfig.environment);
+    if (shiftDevelopment.hidden && panel.value === shiftDevelopment.value) panel.value = "replication";
+    clearStudyEvaluation();
     tunedEvaluation = undefined;
     renderTuningResults();
     if (hasFleet(config.environment)) configureFleetCases(config.environment);
     history.length = 0;
     averages.length = 0;
-    total = runConfig.target_episodes ?? config.episodes;
+    total = config.episodes;
     latestTrace = null;
     byId("run-name").value = "";
     byId("run-notes").value = "";
@@ -1344,8 +1663,6 @@ byId("algorithm").addEventListener("change", () => {
   const environment = byId("environment").value;
   const algorithm = byId("algorithm").value;
   selectedAlgorithms.set(environment, algorithm);
-  byId("warm-start-setting").hidden = !usesWarmStart(environment, algorithm);
-  updateEnvironmentNote(environment, algorithm);
   showHyperparameters();
 });
 byId("environment").addEventListener("change", () => {
@@ -1356,12 +1673,8 @@ byId("environment").addEventListener("change", () => {
 byId("battery-protocol").addEventListener("change", () => {
   const protocol = byId("battery-protocol").value;
   selectedBatteryProtocols.set(byId("environment").value, protocol);
-  byId("charge-preview").value = protocol;
+  byId("charge-preview").value = previewBattery(protocol);
   if (traceMode === "preview") previewWarehouse();
-});
-byId("warm-start").addEventListener("change", () => {
-  selectedTrainingStarts.set(byId("environment").value, byId("warm-start").value);
-  updateEnvironmentNote(byId("environment").value, byId("algorithm").value);
 });
 byId("charge-preview").addEventListener("change", previewWarehouse);
 byId("preview-floor").addEventListener("change", previewWarehouse);
@@ -1411,6 +1724,44 @@ function clearEvaluation() {
   replayComparison = null;
 }
 
+function clearStudyEvaluation() {
+  studyEvaluation = undefined;
+  byId("study-status").textContent = "";
+  byId("export-study").hidden = true;
+}
+
+byId("study-panel").addEventListener("change", clearStudyEvaluation);
+byId("evaluate-study").addEventListener("click", async () => {
+  const panel = byId("study-panel");
+  pending = panel.disabled = true;
+  clearStudyEvaluation();
+  refreshControls();
+  const feedback = byId("study-status");
+  feedback.textContent = "Evaluating the frozen policy…";
+  try {
+    const [evaluation, provenance] = await Promise.all([
+      request("study-evaluate", { run_id: runId, panel: panel.value }),
+      fetch("/provenance.json").then((response) => response.json()),
+    ]);
+    studyEvaluation = { config: runConfig, provenance, evaluation };
+    byId("export-study").hidden = false;
+    const checkpoint = evaluation.checkpoint_episode;
+    const policy = checkpoint === undefined ? "" : ` using the policy from episode ${checkpoint}`;
+    feedback.textContent = `Seed ${evaluation.training_seed} passed ${evaluation.passes} of ${evaluation.trials.length} cases${policy}.`;
+  } catch (error) {
+    feedback.textContent = error.message;
+  } finally {
+    pending = panel.disabled = false;
+    refreshControls();
+  }
+});
+
+byId("export-study").addEventListener("click", () => {
+  if (!studyEvaluation) return;
+  const { phase, panel, training_seed: seed } = studyEvaluation.evaluation;
+  downloadFile(JSON.stringify(studyEvaluation, null, 2), "application/json", `warehouse-${phase}-${panel}-seed-${seed}.json`);
+});
+
 byId("evaluate-tuning").addEventListener("click", async () => {
   const key = tuningKey(runConfig);
   pending = true;
@@ -1440,7 +1791,8 @@ function configureFleetCases(environment) {
   const menu = byId("fleet-case");
   const shift = hasShift(environment);
   const cases = shift ? world.fulfillment.cases : world.fleet.cases.filter(([, firstCharge, secondCharge]) =>
-    firstCharge === runConfig.battery_protocol && secondCharge === runConfig.battery_protocol);
+    runConfig.battery_protocol === "varied"
+    || firstCharge === runConfig.battery_protocol && secondCharge === runConfig.battery_protocol);
   menu.replaceChildren(...cases.map(([first, second, third], index) => new Option(
     shift ? `${workloadLabels[first]} · ${second.toLowerCase()} first` : `AMR 1 ${first.toLowerCase()} · charge ${second} / ${third}`,
     index,
@@ -1477,7 +1829,10 @@ byId("replay").addEventListener("click", async () => {
     const successes = missions.filter(completed);
     const fastest = successes.filter((mission) => mission.steps === mission.optimal_steps);
     const shared = result.release_tick != null;
-    const chargeScope = runConfig?.battery_protocol === "low" ? "low-charge" : "full-charge";
+    const chargeScope = {
+      low: "low-charge", full: "full-charge", mixed: "mixed-charge", varied: "standard high- and low-charge",
+      varied_low: "varied high- and mostly low-charge",
+    }[runConfig.battery_protocol];
     const scope = shared ? `orders, ${chargeScope} starts, and release times`
       : result.battery_case ? `orders with ${chargeScope} starts`
       : result.order ? "stocked-rack orders" : "the static floor";
@@ -1611,22 +1966,29 @@ byId("export").addEventListener("click", () => {
         "second_pickup_tick", "second_pack_tick", "second_delivery_tick");
     }
   }
-  const terms = ["Delivery", "Time", "Energy", "Blocked", "Failure"];
+  const terms = ["Delivery", "Time", "Energy", "Blocked", "Failure", "Pickup", "Packing"];
+  if (hasShift(runConfig.environment)) terms.push("Queue", "Return");
+  if (hasBattery(runConfig.environment) || hasFleet(runConfig.environment)) terms.push("Charge");
   const { reward_weights: rewardWeights, ...settings } = runConfig;
   const configKeys = [...Object.keys(settings), ...Object.keys(rewardWeights).map((weight) => `weight_${weight}`)];
   const headings = [...fields, ...terms.map((term) => `reward_${term.toLowerCase()}`), ...configKeys];
   const rows = history.map((result) => [
-    ...fields.map((field) => result[field]), ...terms.map((term) => result.breakdown[term]),
+    ...fields.map((field) => result[field]), ...terms.map((term) => result.breakdown[term] ?? 0),
     ...Object.values(settings), ...Object.values(rewardWeights),
   ].join(","));
-  const file = new Blob([[headings.join(","), ...rows].join("\r\n")], { type: "text/csv;charset=utf-8" });
+  downloadFile([headings.join(","), ...rows].join("\r\n"), "text/csv;charset=utf-8",
+    `warehouse-${runConfig.algorithm}-seed-${runConfig.seed}.csv`);
+});
+
+function downloadFile(content, type, name) {
+  const file = new Blob([content], { type });
   const url = URL.createObjectURL(file);
   const link = document.createElement("a");
   link.href = url;
-  link.download = `warehouse-${runConfig.algorithm}-seed-${runConfig.seed}.csv`;
+  link.download = name;
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
-});
+}
 
 byId("save-run").addEventListener("click", saveCompletedRun);
 byId("run-name").addEventListener("keydown", (event) => {
@@ -1645,7 +2007,13 @@ new ResizeObserver(() => {
 
 Promise.all([request("warehouse"), request("hyperparameters")]).then(([data, schema]) => {
   world = data;
-  warehouseMap = new WarehouseMap(data);
+  byId("episodes").max = data.max_episodes;
+  byId("charge-bucket").max = data.charge_bucket_max;
+  byId("sarsa-update-steps").max = data.sarsa_max_update_steps;
+  warehouseMap = new WarehouseMap({
+    ...data,
+    floor_plans: { ...data.floor_plans, ...data.generated_floors },
+  });
   warehouseMap.resize(map);
   for (const key of document.querySelectorAll("[data-map-key]")) warehouseMap.drawLegend(key);
   hyperparameterSchema = schema;

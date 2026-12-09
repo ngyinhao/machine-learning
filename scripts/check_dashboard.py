@@ -1,5 +1,6 @@
 import argparse
 import csv
+import json
 import re
 import subprocess
 import sys
@@ -91,6 +92,16 @@ def check_reward_weights(page):
 
     delivery.fill("75")
     time.fill("0")
+    page.locator("#reward-weight-pickup_reward").fill("5")
+    page.locator("#reward-weight-packing_reward").fill("20")
+    page.locator("#reward-weight-queue_reward").fill("7")
+    page.locator("#reward-weight-return_reward").fill("11")
+    page.locator("#reward-weight-charge_reward").fill("3")
+    page.locator("#algorithm").select_option("sarsa")
+    page.locator("#sarsa-update-steps").fill("3")
+    page.locator("#local-peer-state").select_option("adjacent")
+    page.locator("#reward-assignment").select_option("individual")
+    page.locator("#shift-charge").select_option("varied")
     environment.select_option("navigation")
     expect(delivery).to_have_value("100")
     environment.select_option("continuous_fulfillment")
@@ -101,6 +112,14 @@ def check_reward_weights(page):
     records = exported_episodes(page)
     assert {record["weight_delivery_reward"] for record in records} == {"75"}
     assert {record["weight_time_cost"] for record in records} == {"0"}
+    assert {record["weight_pickup_reward"] for record in records} == {"5"}
+    assert {record["weight_packing_reward"] for record in records} == {"20"}
+    assert {record["weight_queue_reward"] for record in records} == {"7"}
+    assert {record["weight_return_reward"] for record in records} == {"11"}
+    assert {record["weight_charge_reward"] for record in records} == {"3"}
+    assert {record["local_peer_state"] for record in records} == {"true"}
+    assert {record["individual_rewards"] for record in records} == {"true"}
+    assert {record["varied_shift_charge"] for record in records} == {"true"}
     assert all(float(record["reward_time"]) == 0 for record in records)
     check_policy_replay(page)
     page.locator("#reference").click()
@@ -118,6 +137,109 @@ def check_reward_weights(page):
     expect(delivery).to_have_value("50")
     expect(time).to_have_value("0.2")
     page.locator("#close-config").click()
+
+    open_details(page, "#study-evaluation")
+    page.locator("#evaluate-study").click()
+    expect(page.locator("#study-status")).to_have_text(re.compile(r"^Seed \d+ passed \d+ of 4 cases\.$"))
+    with page.expect_download() as download:
+        page.locator("#export-study").click()
+    result = json.loads(Path(download.value.path()).read_text(encoding="utf-8"))
+    assert result["config"]["sarsa_update_steps"] == 3
+    expected = subprocess.run([sys.executable, "-B", "-c", """
+import json, sys
+from dashboard_api import DashboardSession
+session = DashboardSession()
+config = json.load(sys.stdin)
+run_id = session.dispatch('start', config)['run_id']
+session.run.advance(session.run.total)
+print(json.dumps(session.dispatch('study-evaluate', {'run_id': run_id, 'panel': 'replication'})))
+"""], input=json.dumps(result["config"]), text=True, capture_output=True, check=True)
+    assert result["evaluation"] == json.loads(expected.stdout)
+
+    page.locator("#configure").click()
+    page.get_by_text("Reproduce a study run", exact=True).click()
+    study_config = page.locator("#study-config")
+    study_status = page.locator("#study-config-status")
+    study_config.fill(json.dumps({**result, "config": {**result["config"], "unknown_setting": 1}}))
+    page.locator("#load-study-config").click()
+    expect(study_status).to_contain_text("Unsupported training settings: unknown_setting")
+    study_config.fill(json.dumps({**result, "config": {
+        **result["config"], "reward_weights": {**result["config"]["reward_weights"], "unknown_reward": 1},
+    }}))
+    page.locator("#load-study-config").click()
+    expect(study_status).to_contain_text("Unsupported reward weights: unknown_reward")
+    study_config.fill(json.dumps({**result, "provenance": {"simulator_sha256": "different"}}))
+    page.locator("#load-study-config").click()
+    expect(study_status).to_contain_text("recorded with a different simulator version")
+    study_config.fill(json.dumps(result))
+    page.locator("#load-study-config").click()
+    expect(study_status).to_contain_text("Loaded the settings for seed")
+    expect(page.locator("#reward-weight-pickup_reward")).to_have_value("5")
+    expect(page.locator("#reward-weight-packing_reward")).to_have_value("20")
+    expect(page.locator("#sarsa-update-steps")).to_have_value("3")
+    page.locator("#start-config").click()
+    expect(page.locator("#status")).to_have_text("Complete", timeout=25000)
+    assert exported_episodes(page) == records
+    open_details(page, "#study-evaluation")
+    page.locator("#evaluate-study").click()
+    expect(page.locator("#study-status")).to_have_text(re.compile(r"^Seed \d+ passed \d+ of 4 cases\.$"))
+    with page.expect_download() as reproduced:
+        page.locator("#export-study").click()
+    assert json.loads(Path(reproduced.value.path()).read_text(encoding="utf-8")) == result
+
+    page.locator("#configure").click()
+    factored = {**result["config"], "sarsa_update_steps": 1, "factored_sarsa": True, "select_v7_checkpoint": True}
+    study_config.fill(json.dumps({**result, "config": factored, "evaluation": {"panel": "shift-development"}}))
+    page.locator("#load-study-config").click()
+    expect(study_status).to_contain_text("Loaded the settings for seed")
+    expect(page.locator("#sarsa-values")).to_have_value("factored")
+    expect(page.locator("#sarsa-update-setting")).to_be_hidden()
+    expect(page.locator("#v7-checkpoint")).to_have_value("development")
+    page.locator("#start-config").click()
+    expect(page.locator("#status")).to_have_text("Complete", timeout=25000)
+    assert {record["factored_sarsa"] for record in exported_episodes(page)} == {"true"}
+    expect(page.locator("#study-panel")).to_have_value("shift-development")
+    page.locator("#evaluate-study").click()
+    expect(page.locator("#study-status")).to_have_text(
+        re.compile(r"^Seed \d+ passed \d+ of 12 cases using the policy from episode 25\.$")
+    )
+    with page.expect_download() as factored_download:
+        page.locator("#export-study").click()
+    factored_result = json.loads(Path(factored_download.value.path()).read_text(encoding="utf-8"))
+    assert factored_result["config"]["factored_sarsa"] is True
+    assert factored_result["config"]["select_v7_checkpoint"] is True
+    assert factored_result["evaluation"]["checkpoint_episode"] == 25
+    assert "sarsa_update_steps" not in factored_result["config"]
+    return result["provenance"]
+
+
+def check_charging_study_import(page, provenance):
+    page.locator("#configure").click()
+    study_config = page.locator("#study-config")
+    study_status = page.locator("#study-config-status")
+    phase_v2 = {
+        "environment": "charging_dock", "algorithm": "sarsa", "seed": 7901, "episodes": 25,
+        "battery_protocol": "varied", "charge_bucket": 4,
+        "alpha": 0.25, "gamma": 0.99, "epsilon_min": 0.05, "decay_fraction": 0.8, "initial_q": 0,
+        "reward_weights": dict(delivery_reward=200, time_cost=0.2, energy_cost=0.05, blocked_cost=1,
+                               failure_cost=75, pickup_reward=30),
+    }
+    study_config.fill(json.dumps({
+        "config": phase_v2, "provenance": provenance, "evaluation": {"panel": "charging-validation"},
+    }))
+    page.locator("#load-study-config").click()
+    expect(study_status).to_contain_text("Loaded the settings for seed 7901")
+    expect(page.locator("#battery-protocol")).to_have_value("varied")
+    expect(page.locator("#charge-bucket")).to_have_value("4")
+    page.locator("#start-config").click()
+    expect(page.locator("#status")).to_have_text("Complete", timeout=25000)
+    charging_records = exported_episodes(page)
+    assert len({record["initial_charge"] for record in charging_records}) > 2
+    assert {record["charge_bucket"] for record in charging_records} == {"4"}
+    open_details(page, "#study-evaluation")
+    expect(page.locator("#study-panel")).to_have_value("charging-validation")
+    page.locator("#evaluate-study").click()
+    expect(page.locator("#study-status")).to_have_text(re.compile(r"^Seed 7901 passed \d+ of 8 cases\.$"))
 
 
 def check_config_presets(page, url):
@@ -203,7 +325,31 @@ def save_training_run(page, name):
     return factory_href
 
 
-def check_saved_run_library(browser, url, records, hosted):
+def check_hosted_archive_limit(context, url, archive, maximum_episodes):
+    headers = {"X-Preview-Identity": "archive-limit-check"}
+    archive["run_id"] = "f" * 32
+    archive["name"] = "Episode limit sample"
+    archive["config"]["episodes"] = maximum_episodes
+    archive["summary"]["episodes"] = maximum_episodes
+    archive["history"] = [
+        {"episode": index + 1, "reward": 0, "steps": 1, "outcome": "timeout"}
+        for index in range(maximum_episodes)
+    ]
+    response = context.request.post(f"{url}/api/runs", headers=headers, data={"archive": archive})
+    assert response.status == 201, response.text()
+    saved_url = f"{url}/api/runs/{archive['run_id']}"
+    response = context.request.get(saved_url, headers=headers)
+    assert response.ok and len(response.json()["archive"]["history"]) == maximum_episodes
+
+    archive["run_id"] = "e" * 32
+    archive["config"]["episodes"] += 1
+    archive["summary"]["episodes"] += 1
+    archive["history"].append({"episode": maximum_episodes + 1, "reward": 0, "steps": 1, "outcome": "timeout"})
+    response = context.request.post(f"{url}/api/runs", headers=headers, data={"archive": archive})
+    assert response.status == 400, response.text()
+
+
+def check_saved_run_library(browser, url, records, hosted, maximum_episodes):
     context = browser.new_context(viewport={"width": 390, "height": 844}, reduced_motion="reduce")
     try:
         page = context.new_page()
@@ -226,6 +372,16 @@ def check_saved_run_library(browser, url, records, hosted):
         expect(page.locator("#replay-run option")).to_have_count(2, timeout=20000)
         page.get_by_role("link", name="View results", exact=True).click()
         expect(page.locator("#library-status")).to_have_text(f"{len(records)} saved runs.")
+        newer_phase, first_navigation, latest_navigation = (record[0] for record in records)
+        sort = page.get_by_label("Sort by")
+        names = page.locator("#run-rows tr td:first-child")
+        expect(sort).to_have_value("phase")
+        expect(names).to_have_text([latest_navigation, first_navigation, newer_phase])
+        sort.select_option("newest")
+        expect(names).to_have_text([newer_phase, latest_navigation, first_navigation])
+        sort.select_option("phase")
+        expect(names).to_have_text([latest_navigation, first_navigation, newer_phase])
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
         for name, phase, href in records:
             page.get_by_role("row").filter(has_text=name).get_by_role("button", name="Review").click()
             expect(page.locator("#detail-name")).to_have_text(name)
@@ -258,9 +414,30 @@ def check_saved_run_library(browser, url, records, hosted):
             if phase == "Continuous fulfillment":
                 expect(timeline).to_have_attribute("max", "80")
             expect(page.locator("#units button")).to_have_count(2 if phase == "Continuous fulfillment" else 1)
+            if phase == "Continuous fulfillment":
+                page.locator("#runPanel summary").first.click()
+                page.get_by_role("link", name="Live Sandbox", exact=True).click()
+                expect(page.locator("#runContext")).to_have_text(f"{name} · Live Sandbox")
+                expect(page.locator("#readout")).to_have_text("Tick 0")
+                expect(page.get_by_role("button", name="Add Carton")).to_be_visible(timeout=60000)
+                page.get_by_role("button", name="Add Carton").click()
+                page.get_by_role("button", name="Add Refill").click()
+                expect(page.locator("#sandbox-status")).to_contain_text("2 parcels ready")
+                page.locator("#play").click()
+                page.locator("#runPanel summary").first.click()
+                expect(page.locator("#sandbox-comparison")).to_be_visible()
+                expect(page.locator("#scenario")).to_be_hidden()
+                expect(page.locator("#sandbox-policy-backlog")).to_have_text("2")
+                expect(page.locator("#sandbox-ref-backlog")).to_have_text("2")
+                page.get_by_role("button", name="Restart run").click()
+                expect(page.locator("#readout")).to_have_text("Tick 0")
+                expect(page.locator("#sandbox-policy-backlog")).to_have_text("0", timeout=60000)
+                expect(page.locator("#sandbox-ref-backlog")).to_have_text("0")
             page.goto(f"{url}/runs.html")
+        saved_name, _, saved_href = records[0]
+        saved_id = saved_href.split("=")[1]
+        saved_url = f"{url}/api/runs/{saved_id}"
         if hosted:
-            saved_id = records[0][2].split("=")[1]
             response = context.request.get(f"{url}/api/runs", headers={"X-Preview-Identity": "anonymous"})
             assert response.status == 401
             response = context.request.get(f"{url}/api/runs/{saved_id}", headers={"X-Preview-Identity": "other-owner"})
@@ -268,6 +445,21 @@ def check_saved_run_library(browser, url, records, hosted):
             assert context.request.get(
                 f"{url}/api/runs", headers={"X-Preview-Identity": "other-owner"},
             ).json() == {"runs": []}
+            assert context.request.delete(saved_url, headers={"X-Preview-Identity": "anonymous"}).status == 401
+            assert context.request.delete(saved_url, headers={"X-Preview-Identity": "other-owner"}).status == 404
+            check_hosted_archive_limit(context, url, context.request.get(saved_url).json()["archive"], maximum_episodes)
+        sort.select_option("newest")
+        page.get_by_role("row").filter(has_text=saved_name).get_by_role("button", name="Review").click()
+        expect(page.locator("#detail-name")).to_have_text(saved_name)
+        page.once("dialog", lambda dialog: dialog.dismiss())
+        page.locator("#delete-run").click()
+        assert context.request.get(saved_url).status == 200
+        page.once("dialog", lambda dialog: dialog.accept())
+        page.locator("#delete-run").click()
+        expect(page.get_by_role("row").filter(has_text=saved_name)).to_have_count(0)
+        expect(sort).to_have_value("newest")
+        assert context.request.get(saved_url).status == 404
+        assert len(context.request.get(f"{url}/api/runs").json()["runs"]) == len(records) - 1
     finally:
         context.close()
 
@@ -427,7 +619,7 @@ def check_charging_dock(page):
     choose_setting(page, "environment", "charging_dock")
     page.locator("#configure").click()
     expect(page.locator("#battery-protocol")).to_have_value("full")
-    expect(page.locator("#warm-start")).to_have_value("scratch")
+    expect(page.locator("#warm-start")).to_have_count(0)
     page.locator("#close-config").click()
     preview_warehouse(page)
     expect(page.locator("#trace-limit")).to_have_text("0 / 14")
@@ -446,21 +638,20 @@ def check_charging_dock(page):
     expect(page.locator("#trace-limit")).to_have_text("0 / 14")
     page.locator("#scrub").fill("1")
     expect(page.locator("#battery-status")).to_have_text("Battery 49 / 50 units (98%) · Charging ticks 0")
-    choose_setting(page, "warm-start", "warm")
-
     page.locator("#start").click()
     expect(page.locator("#status")).to_have_text("Complete")
-    expect(page.locator("#progress")).to_have_attribute("value", "13")
+    expect(page.locator("#progress")).to_have_attribute("value", "25")
     check_policy_replay(page)
     expect(page.locator("#policy-evaluation")).to_contain_text("2 across orders with full-charge starts")
     expect(page.locator("#policy-evaluation")).to_contain_text("Battery depletions")
     page.locator("#reference").click()
     expect(page.locator("#trace-limit")).to_have_text("0 / 14")
     records = exported_episodes(page)
-    assert len(records) == 13
+    assert len(records) == 25
     assert {record["battery_case"] for record in records} == {"full"}
-    assert {record["pretraining_episodes"] for record in records} == {"12"}
-    assert {record["target_episodes"] for record in records} == {"13"}
+    assert {record["training_protocol"] for record in records} == {"scratch"}
+    assert "pretraining_episodes" not in records[0]
+    assert "warm_start" not in records[0]
     assert all(record["end_charge"] and record["charge_ticks"] for record in records)
 
 
@@ -485,17 +676,15 @@ def check_pack_and_stage(page):
     choose_setting(page, "battery-protocol", "low")
     expect(page.locator("#trace-limit")).to_have_text("0 / 21")
     choose_setting(page, "battery-protocol", "full")
-    choose_setting(page, "warm-start", "warm")
-
     page.locator("#start").click()
     expect(page.locator("#status")).to_have_text("Complete")
-    expect(page.locator("#progress")).to_have_attribute("value", "13")
+    expect(page.locator("#progress")).to_have_attribute("value", "25")
     check_policy_replay(page)
     expect(page.locator("#policy-evaluation")).to_contain_text("2 across orders with full-charge starts")
     page.locator("#reference").click()
     expect(page.locator("#trace-limit")).to_have_text("0 / 17")
     records = exported_episodes(page)
-    assert {record["pretraining_episodes"] for record in records} == {"12"}
+    assert {record["training_protocol"] for record in records} == {"scratch"}
     assert {record["environment"] for record in records} == {"pack_and_stage"}
     assert {record["initial_charge"] for record in records} == {"50"}
     assert all("pack_tick" in record for record in records)
@@ -767,9 +956,8 @@ def check_single_robot_algorithms(page):
         expect(page.locator("#policy-evaluation")).to_be_visible()
         records = exported_episodes(page)
         assert {record["algorithm"] for record in records} == {method}
-        assert len(records) == (13 if phase == "pack_and_stage" else 25)
-        if phase == "charging_dock":
-            assert {record["pretraining_episodes"] for record in records} == {"0"}
+        assert len(records) == 25
+        assert {record["training_protocol"] for record in records} == {"scratch"}
         if phase == "multiple_layouts":
             assert {record["layout"] for record in records} == {"original", "parallel"}
     choose_setting(page, "environment", "stocked_racks")
@@ -961,35 +1149,38 @@ def check_browser(url, channel, hosted=False):
                 check_two_learning_robots(page)
                 check_continuous_fulfillment(page)
                 check_single_robot_algorithms(page)
-                check_reward_weights(page)
+                provenance = check_reward_weights(page)
                 expect(page.locator("#error")).to_be_hidden()
-                choose_setting(page, "algorithm", "ppo")
-                choose_setting(page, "fleet-policy-mode", "sampled")
-                page.locator("#start").click()
-                expect(page.locator("#status")).to_have_text("Complete", timeout=25000)
-                first_name = "PPO shift sample"
-                first_href = save_training_run(page, first_name)
-                expect(page.locator("#run-save-status")).to_contain_text(first_name)
-                assert save_training_run(page, first_name) == first_href
+                maximum_episodes = int(page.locator("#episodes").get_attribute("max"))
                 choose_setting(page, "environment", "navigation")
                 choose_setting(page, "algorithm", "q_learning")
                 page.locator("#start").click()
                 expect(page.locator("#status")).to_have_text("Complete", timeout=25000)
                 second_name = "Q-learning navigation sample"
                 second_href = save_training_run(page, second_name)
-                assert second_href != first_href
                 choose_setting(page, "algorithm", "dqn")
                 page.locator("#start").click()
                 expect(page.locator("#status")).to_have_text("Complete", timeout=25000)
                 third_name = "DQN navigation sample"
                 third_href = save_training_run(page, third_name)
+                choose_setting(page, "environment", "continuous_fulfillment")
+                choose_setting(page, "algorithm", "ppo")
+                page.locator("#start").click()
+                expect(page.locator("#status")).to_have_text("Complete", timeout=25000)
+                choose_setting(page, "fleet-policy-mode", "sampled")
+                first_name = "PPO shift sample"
+                first_href = save_training_run(page, first_name)
+                expect(page.locator("#run-save-status")).to_contain_text(first_name)
+                assert save_training_run(page, first_name) == first_href
+                assert second_href != first_href
                 assert third_href not in (first_href, second_href)
+                check_charging_study_import(page, provenance)
                 page.context.close()
                 check_saved_run_library(browser, url, [
                     (first_name, "Continuous fulfillment", first_href),
                     (second_name, "Navigation", second_href),
                     (third_name, "Navigation", third_href),
-                ], hosted)
+                ], hosted, maximum_episodes)
                 grid_page = browser.new_page(viewport={"width": 1536, "height": 900}, reduced_motion="no-preference")
                 grid_page.set_default_timeout(5000)
                 grid_page.on("pageerror", lambda error: errors.append(str(error)))
