@@ -1,0 +1,71 @@
+{
+  "study_id": "2026-12-08-bmds2114-hint-free",
+  "status": "reviewed",
+  "created_date_sgt": "2026-12-09",
+  "evidence_cutoff_sgt": "2026-12-08T22:11:14+08:00",
+  "research_scope": {
+    "research_question": "Which scratch-trained warehouse policies pass each phase's operational checks, and which are most efficient among the matched passing candidates?",
+    "environments": ["V0", "V1", "V2", "V3", "V4", "V5", "V6", "V7"],
+    "learners": ["q_learning", "sarsa", "dqn", "reinforce", "actor_critic", "ppo"],
+    "comparison_rule": "See protocol.md. Compare like panels and run families, and retain runtime differences and incomplete learner coverage in the phase-specific comparisons."
+  },
+  "source": {
+    "repository_commit": "c3e3e619748eb2e58c47dee70c397757384fcda0",
+    "repository_branch": "codex/hint-free-training",
+    "report_draft_commit": "2e08b4ad9b9710d09eb8bf4f8c043d78869ec290",
+    "working_tree_clean_before_runs": null,
+    "collection_notes": "This retrospective package retains the cited run exports with their recorded simulator fingerprints. Some diagnostics used locally assembled code. The V3-V6 staging simulator hash matches the six simulator files in repository_commit. Local staging source is excluded from the public archive. The base revision and assembled fingerprint are separate fields. Some initial intermediate source snapshots are unavailable.",
+    "build_command": "python scripts/build_hosted_dashboard.py",
+    "build_artifact": "sites/warehouse-rl-lab/dist",
+    "simulator_sha256": "8e449a5c8dc02b0d91b6b52e8584387052e612955f71476147877f585e235f83",
+    "known_source_fingerprints": {
+      "90ea89423511a6e9be28d713b4eae5aa0513087f": "4bda75b1869ff71aa6378a1db872d0285b1901dbcc667e745536f07c630240bc",
+      "5c861bb6b6685bf288ac20ccdcd79adcc4eb280d": "4bda75b1869ff71aa6378a1db872d0285b1901dbcc667e745536f07c630240bc",
+      "7b03f55b0bccc14d4e0f4382d2844cb6dda57669": "f2cd8acf8c785d81ee6f53b7cf9970810cada265618ceb8e72395b6895930513",
+      "254b503bd11b0db050a049b4eae75c172e98e142": "8e449a5c8dc02b0d91b6b52e8584387052e612955f71476147877f585e235f83"
+    }
+  },
+  "configuration": {
+    "configuration_files": "config/ members enumerated in file-inventory.csv",
+    "reward_weights_and_hyperparameters": "Per-family manifests and per-fit config_json values",
+    "common_screen_training_seeds": {"development": [6101, 6113], "confirmation": [7103, 7109]},
+    "follow_up_training_seeds_and_cases": "Per-fit manifests and frozen trial records. Selected panels are indexed in report Appendix A.",
+    "browser_local_storage_used_as_source": false
+  },
+  "verification": {
+    "record": "verification.md",
+    "local_smoke_check": {"command": "python scripts/check_dashboard.py --channel msedge", "completed_date_sgt": "2026-12-09", "result": "passed"},
+    "hosted_smoke_check": {"command": "python scripts/check_dashboard.py --hosted --channel msedge", "completed_date_sgt": "2026-12-09", "result": "passed"},
+    "unit_tests": {"command": "python -m unittest discover -s tests", "completed_date_sgt": "2026-12-09", "passed": 19},
+    "deployment": {
+      "site_source_commit": "250fba52a035f675e8e6a9ab272d2f9331b3dec4",
+      "site_release_or_version": 31,
+      "url": "https://warehouse-rl-lab.teamngnew-6178.chatgpt.site/",
+      "deployed_at_sgt": "2026-12-08T18:43:00+08:00",
+      "live_verification_date_sgt": "2026-12-08",
+      "simulator_sha256": "f2cd8acf8c785d81ee6f53b7cf9970810cada265618ceb8e72395b6895930513",
+      "scope": "Historical deployment used for the recorded live V2 and V7 checks."
+    }
+  },
+  "runs": {
+    "run_commands": "protocol.md",
+    "raw_outputs": "raw/*.tar.xz and file-inventory.csv",
+    "frozen_evaluation_outputs": "raw/evaluation/ archive members and per-seed reproduction JSON",
+    "workflow_check_outputs": "raw/verification/ archive members"
+  },
+  "derived_artifacts": {
+    "generation_script": "regenerate.py",
+    "tables": ["derived/common-screen.csv", "derived/follow-up.csv"]
+  },
+  "report": {
+    "target_markdown": "docs/report/Warehouse_RL_Lab_Report.md",
+    "claims_supported_by_this_study": ["common six-method screen", "phase follow-ups", "selected frozen policy performance", "runtime reproduction observations"],
+    "historical_comparisons_used": ["2026-12-01", "2026-12-04"]
+  },
+  "sign_off": {
+    "evidence_reviewed_by": "Plato, independent Codex reviewer",
+    "review_date_sgt": "2026-12-09",
+    "scope": "Independently verified the eight selected phase outcomes, both derived CSVs, report Section 6.4, and source archive integrity. The public package is a verified allowlisted subset. Publication findings about repository link placement and verifier compatibility were resolved before integration.",
+    "publication_ready": true
+  }
+}
