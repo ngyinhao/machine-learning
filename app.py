@@ -192,9 +192,12 @@ class DashboardHandler(BaseHTTPRequestHandler):
             with self.server.lock:
                 if route == "/api/factory-start":
                     identifier = payload.get("run_id")
-                    if not isinstance(identifier, str):
+                    if identifier is None and payload.get("sandbox") is True:
+                        payload.pop("archive", None)
+                    elif not isinstance(identifier, str):
                         raise ValueError("Open a saved training run first.")
-                    payload["archive"] = self.server.run_library.get(identifier)["archive"]
+                    else:
+                        payload["archive"] = self.server.run_library.get(identifier)["archive"]
                 response = self.server.run_library.save(payload) if route == "/api/runs" else (
                     self.server.session.dispatch(route.removeprefix("/api/"), payload)
                 )

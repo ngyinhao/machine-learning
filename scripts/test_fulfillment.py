@@ -1,11 +1,49 @@
 from copy import deepcopy
 from unittest import TestCase
 
-from fulfillment import CASES, PACK_TICKS, QUEUE_BAYS, SHIFT_TICKS, FulfillmentRun, fulfillment_reference
+from agents import policy_snapshot
+from dashboard_api import DashboardSession
+from fulfillment import CASES, PACK_TICKS, QUEUE_BAYS, SHIFT_TICKS, FulfillmentRun, FulfillmentSandbox, fulfillment_reference
 from warehouse import PICK_BAYS
 
 
 class FulfillmentChecks(TestCase):
+    def test_sandbox_releases_orders_after_tick_80_and_retries_safely(self):
+        session = DashboardSession()
+        started = session.dispatch("factory-start", {"sandbox": True})
+        self.assertEqual(started["frame"]["shift"]["released"], 0)
+        params = {"evaluation_id": started["evaluation_id"]}
+        for tick in range(SHIFT_TICKS + 15):
+            frame = session.dispatch("factory-step", {**params, "cursor": tick})["frame"]
+        self.assertEqual((frame["tick"], frame["outcome"]), (95, "running"))
+        with self.assertRaises(ValueError):
+            session.dispatch("factory-step", {**params, "cursor": 95, "parcels": ["CARTON", "invalid"]})
+        release = {**params, "cursor": 95, "parcels": ["CARTON", "REFILL", "REFILL"]}
+        first = session.dispatch("factory-step", release)
+        self.assertEqual(first, session.dispatch("factory-step", release))
+        self.assertEqual(first["frame"]["shift"]["released"], 3)
+        self.assertEqual(first["frame"]["shift"]["unassigned"], 1)
+        self.assertEqual([order["release_tick"] for order in first["frame"]["shift"]["orders"]], [95, 95])
+        for tick in range(96, 185):
+            frame = session.dispatch("factory-step", {**params, "cursor": tick})["frame"]
+        self.assertEqual(frame["tick"], 185)
+        self.assertEqual(frame["shift"]["orders_completed"], 3)
+        self.assertEqual(frame["shift"]["backlog"], 0)
+
+    def test_sandbox_compares_matching_releases_with_a_frozen_policy(self):
+        run = FulfillmentRun(episodes=25, seed=42, algorithm="sarsa", environment="continuous_fulfillment")
+        run.advance(25)
+        snapshots = [deepcopy(policy_snapshot(agent)) for agent in run.agents]
+        sandbox = FulfillmentSandbox(run)
+        for tick in range(135):
+            frame = sandbox.step(["REFILL"] if tick in (0, 95, 110) else [])
+        self.assertEqual(frame["shift"]["released"], 3)
+        self.assertEqual(frame["reference"]["released"], 3)
+        self.assertGreater(frame["reference"]["orders_completed"], 0)
+        self.assertEqual([order.release_tick for order in sandbox.reference.orders], [0, 95, 110])
+        self.assertEqual([order.release_tick for order in sandbox.warehouse.orders], [0, 95, 110])
+        self.assertEqual(snapshots, [policy_snapshot(agent) for agent in run.agents])
+
     def test_reference_reserves_stock_and_services_orders_once(self):
         for case in CASES:
             with self.subTest(case=case):

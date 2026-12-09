@@ -40,11 +40,24 @@
         <section class="shift-pulse" id="shift" aria-label="Current shift totals">
           <dl><div><dd id="done"></dd><dt>Staged</dt></div><div><dd id="queue"></dd><dt>Queued</dt></div><div><dd id="backlog"></dd><dt>Backlog</dt></div></dl>
         </section>
+        <section id="sandbox-comparison" class="sandbox-controls" aria-labelledby="sandbox-comparison-title" hidden>
+          <h2 id="sandbox-comparison-title">Same parcel releases</h2>
+          <table class="sandbox-table">
+            <thead><tr><th scope="col">Measure</th><th scope="col">Policy</th><th scope="col">Dispatch</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">Staged</th><td id="sandbox-policy-staged"></td><td id="sandbox-ref-staged"></td></tr>
+              <tr><th scope="row">Backlog</th><td id="sandbox-policy-backlog"></td><td id="sandbox-ref-backlog"></td></tr>
+              <tr><th scope="row">Mean delivery ticks</th><td id="sandbox-policy-cycle"></td><td id="sandbox-ref-cycle"></td></tr>
+              <tr><th scope="row">Depleted AMRs</th><td id="sandbox-policy-depleted"></td><td id="sandbox-ref-depleted"></td></tr>
+            </tbody>
+          </table>
+        </section>
         <details class="provenance">
           <summary>About this run</summary>
           <p id="replayDescription"></p>
         </details>
         <nav class="floor-links" aria-label="Related views">
+          <a href="/?sandbox=1" id="sandbox-link" hidden>Live Sandbox</a>
           <a href="/factory/" id="display-link">Phase guide</a>
           <a href="/train/">Train</a>
           <a href="/runs.html" id="results-link">View results</a>
@@ -70,6 +83,11 @@
     </details>
 
     <div class="floor-controls" id="floorControls">
+      <section id="sandbox-controls" class="sandbox-release" aria-labelledby="sandbox-title" hidden>
+        <h2 id="sandbox-title">Release parcels</h2>
+        <div id="sandbox-items" class="sandbox-items"></div>
+        <p id="sandbox-status" class="run-meta" role="status">Play to advance the warehouse.</p>
+      </section>
       <div class="transport" id="playbackControls" aria-label="Playback controls">
         <button id="play" class="primary" type="button">Play</button>
         <button id="restart" type="button" aria-label="Restart run" title="Restart run">↻</button>
