@@ -45,7 +45,7 @@ const data=savedRun?savedRunData(savedRun):referenceData;
 const requestedPhase=query.has("phase")?Number(query.get("phase")):7;
 const initialPhase=savedRun?data.phases.findIndex(Boolean):data.phases[requestedPhase]?requestedPhase:7;
 const immersive=document.body.classList.contains("floor-mode");
-const runnable=immersive&&savedRun?.archive.policy?.version===1;
+const runnable=immersive&&[1,2].includes(savedRun?.archive.policy?.version);
 const canvas=$("scene"), labelCanvas=$("sceneLabels"), ctx=labelCanvas.getContext("2d");
 const renderStatus=$("sceneStatus");
 let renderer;
