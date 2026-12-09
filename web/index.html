@@ -33,6 +33,7 @@
     <symbol id="icon-blocked" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 12h8"/></symbol>
     <symbol id="icon-failure" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m9 9 6 6m0-6-6 6"/></symbol>
     <symbol id="icon-alert" viewBox="0 0 24 24"><path d="m12 4 9 16H3zm0 6v4m0 3h.1"/></symbol>
+    <symbol id="icon-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8h.1"/></symbol>
     <symbol id="icon-steps" viewBox="0 0 24 24"><path d="M3 19h6v-5h6V9h6V5"/></symbol>
     <symbol id="icon-chart" viewBox="0 0 24 24"><path d="M4 4v16h16M7 15l4-4 3 2 5-6"/></symbol>
     <symbol id="icon-parcel-check" viewBox="0 0 24 24"><path d="M11 20H4V5h15v7M10 5v5h4V5m0 13 2 2 5-5"/></symbol>
@@ -80,83 +81,129 @@
               <option value="pack_and_stage">V3 · Pack and stage</option>
               <option value="multiple_layouts">V4 · Multiple layouts</option>
               <option value="shared_aisles">V5 · Shared aisles</option>
-              <option value="two_learning_robots">V6 · Two learning robots</option>
-              <option value="continuous_fulfillment">V7 · Continuous fulfillment</option>
+              <option value="two_learning_robots" label="V6 · Robot team">V6 · Two learning robots</option>
+              <option value="continuous_fulfillment" label="V7 · Fulfillment">V7 · Continuous fulfillment</option>
             </select></label>
             <label><span><i data-icon="nodes"></i>Algorithm</span><select id="algorithm">
               <optgroup label="Value-based">
                 <option value="q_learning">Q-learning</option>
                 <option value="sarsa">SARSA</option>
-                <option value="dqn">Deep Q-network (DQN)</option>
+                <option value="dqn" label="DQN">Deep Q-network (DQN)</option>
               </optgroup>
               <optgroup label="Policy-based">
                 <option value="reinforce">REINFORCE</option>
               </optgroup>
               <optgroup label="Hybrid">
                 <option value="actor_critic">Actor–Critic</option>
-                <option value="ppo">Proximal Policy Optimization (PPO)</option>
+                <option value="ppo" label="PPO">Proximal Policy Optimization (PPO)</option>
               </optgroup>
             </select></label>
             <label><span><i data-icon="stack"></i>Episodes</span><input id="episodes" type="number" min="25" step="1" value="1500" required></label>
             <label id="layout-training-setting" hidden>Training floors<select id="layout-training">
               <option value="original">Original only</option>
-              <option value="mixed" selected>Original and parallel aisles</option>
-              <option value="generated">Original and generated aisles</option>
-              <option value="generated_offset">Original and generated offset aisles</option>
+              <option value="mixed" label="Original + parallel" selected>Original and parallel aisles</option>
+              <option value="generated" label="Original + generated">Original and generated aisles</option>
+              <option value="generated_offset" label="Original + offset">Original and generated offset aisles</option>
             </select></label>
-            <label id="battery-protocol-setting" hidden>Starting-charge protocol<select id="battery-protocol">
-              <option value="full">Standard run · 50 units</option>
-              <option value="low">Charging trial · 12 units</option>
-              <option value="mixed">Mixed starts · 50 and 12 units</option>
-              <option value="varied">Varied starts · 10–20 or 40–50 units</option>
-              <option value="varied_low">Varied starts · 75% low charge</option>
-            </select></label>
-            <label id="charge-bucket-setting" hidden>Battery charge band width (units)
+            <div id="battery-protocol-setting" class="run-field" hidden>
+              <div class="run-field-heading">
+                <label for="battery-protocol">Starting-charge protocol</label>
+                <details class="run-field-help">
+                  <summary aria-label="About the starting-charge protocol"><i data-icon="info"></i></summary>
+                  <p id="battery-protocol-note" class="run-field-note">Full starts use 50 units and low starts use 12. Mixed starts use both fixed charges. Varied starts sample from 10–20 or 40–50 units.</p>
+                </details>
+              </div>
+              <select id="battery-protocol" aria-describedby="battery-protocol-note">
+                <option value="full" label="Full · 50 units">Standard run · 50 units</option>
+                <option value="low" label="Low · 12 units">Charging trial · 12 units</option>
+                <option value="mixed" label="Mixed · 50 or 12">Mixed starts · 50 and 12 units</option>
+                <option value="varied" label="Varied · two bands">Varied starts · 10–20 or 40–50 units</option>
+                <option value="varied_low" label="Varied · 75% low">Varied starts · 75% low charge</option>
+              </select>
+            </div>
+            <div id="charge-bucket-setting" class="run-field" hidden>
+              <div class="run-field-heading">
+                <label for="charge-bucket">Charge band (units)</label>
+                <details class="run-field-help">
+                  <summary aria-label="About the battery charge band"><i data-icon="info"></i></summary>
+                  <p id="charge-bucket-note" class="run-field-note">Groups battery readings into bands of this width. Set to 0 for exact charge readings.</p>
+                </details>
+              </div>
               <input id="charge-bucket" type="number" min="0" step="1" value="0" required aria-describedby="charge-bucket-note">
-              <span id="charge-bucket-note" class="field-hint">Set to 0 for exact charge readings.</span>
-            </label>
-            <label id="compact-observation-setting" hidden>Policy observation<select id="compact-observation">
-              <option value="standard">Standard state</option>
-              <option value="compact">Relative service or nearby peer positions</option>
-            </select></label>
+            </div>
+            <div id="compact-observation-setting" class="run-field" hidden>
+              <div class="run-field-heading">
+                <label for="compact-observation">Policy observation</label>
+                <details class="run-field-help">
+                  <summary aria-label="About policy observation"><i data-icon="info"></i></summary>
+                  <p id="compact-observation-note" class="run-field-note">Choose the information the policy receives. Compact observations use relative service or nearby peer positions, depending on the environment.</p>
+                </details>
+              </div>
+              <select id="compact-observation" aria-describedby="compact-observation-note">
+                <option value="standard">Standard state</option>
+                <option value="compact" label="Compact state">Relative service or nearby peer positions</option>
+              </select>
+            </div>
             <label id="layout-checkpoint-setting" hidden>Layout policy checkpoint<select id="layout-checkpoint">
               <option value="final">End of training</option>
-              <option value="development">Best on the parallel-aisle development cases</option>
+              <option value="development" label="Best · parallel aisles">Best on the parallel-aisle development cases</option>
             </select></label>
             <label id="layout-ppo-setting" hidden>PPO action preferences<select id="layout-ppo">
               <option value="single">Single state table</option>
               <option value="factored">Factored state tables</option>
             </select></label>
-            <label id="local-peer-setting" hidden>Peer position in the learning state<select id="local-peer-state">
+            <label id="local-peer-setting" hidden>Peer visibility<select id="local-peer-state">
               <option value="full">Entire floor</option>
-              <option value="adjacent">Adjacent reachable cells only</option>
+              <option value="adjacent" label="Reachable neighbors">Adjacent reachable cells only</option>
             </select></label>
-            <label id="reward-assignment-setting" hidden>Reward used for learning<select id="reward-assignment">
+            <label id="reward-assignment-setting" hidden>Learning reward<select id="reward-assignment">
               <option value="team">Team reward</option>
-              <option value="individual">Each AMR’s own events</option>
+              <option value="individual" label="Each robot’s events">Each AMR’s own events</option>
             </select></label>
             <label id="fleet-checkpoint-setting" hidden>Fleet policy checkpoint<select id="fleet-checkpoint">
               <option value="final">End of training</option>
-              <option value="development">Best on the operations development cases</option>
+              <option value="development" label="Best · operations">Best on the operations development cases</option>
             </select></label>
-            <label id="shift-charge-setting" hidden>Training shift starting batteries<select id="shift-charge">
-              <option value="full">Both full · 50 units</option>
-              <option value="varied">Sampled independently · 22–50 units</option>
-            </select></label>
-            <label id="sarsa-values-setting" hidden>SARSA action values<select id="sarsa-values" aria-describedby="sarsa-values-note">
-              <option value="single">Single state table</option>
-              <option value="factored">Factored state tables</option>
-            </select>
-              <span id="sarsa-values-note" class="field-hint">Factored tables share action values across battery levels and peer positions.</span>
-            </label>
+            <div id="shift-charge-setting" class="run-field" hidden>
+              <div class="run-field-heading">
+                <label for="shift-charge">Starting batteries</label>
+                <details class="run-field-help">
+                  <summary aria-label="About starting batteries"><i data-icon="info"></i></summary>
+                  <p id="shift-charge-note" class="run-field-note">Each robot starts at 50 units with full batteries. With varied starts, the charge is sampled independently for each robot from 22–50 units.</p>
+                </details>
+              </div>
+              <select id="shift-charge" aria-describedby="shift-charge-note">
+                <option value="full">Both full · 50 units</option>
+                <option value="varied" label="Varied · 22–50 each">Sampled independently · 22–50 units</option>
+              </select>
+            </div>
+            <div id="sarsa-values-setting" class="run-field" hidden>
+              <div class="run-field-heading">
+                <label for="sarsa-values">SARSA action values</label>
+                <details class="run-field-help">
+                  <summary aria-label="About SARSA action values"><i data-icon="info"></i></summary>
+                  <p id="sarsa-values-note" class="run-field-note">Factored tables share action values across battery levels and peer positions.</p>
+                </details>
+              </div>
+              <select id="sarsa-values" aria-describedby="sarsa-values-note">
+                <option value="single">Single state table</option>
+                <option value="factored">Factored state tables</option>
+              </select>
+            </div>
             <label id="v7-checkpoint-setting" hidden>Policy used after training<select id="v7-checkpoint">
               <option value="final">Final training policy</option>
-              <option value="development">Best development checkpoint</option>
+              <option value="development" label="Best checkpoint">Best development checkpoint</option>
             </select></label>
-            <label id="sarsa-update-setting" hidden>Steps per SARSA update
+            <div id="sarsa-update-setting" class="run-field" hidden>
+              <div class="run-field-heading">
+                <label for="sarsa-update-steps">SARSA update steps</label>
+                <details class="run-field-help">
+                  <summary aria-label="About SARSA update steps"><i data-icon="info"></i></summary>
+                  <p id="sarsa-update-note" class="run-field-note">Use 1 for standard one-step SARSA.</p>
+                </details>
+              </div>
               <input id="sarsa-update-steps" type="number" min="1" step="1" value="1" required aria-describedby="sarsa-update-note">
-              <span id="sarsa-update-note" class="field-hint">Use 1 for standard one-step SARSA.</span>
-            </label>
+            </div>
             <label><span><i data-icon="hash"></i>Random seed</span><input id="seed" type="number" min="0" max="4294967295" step="1" value="42" required></label>
           </fieldset>
           <p id="environment-note" class="hint"></p>
