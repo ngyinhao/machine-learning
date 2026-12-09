@@ -166,7 +166,6 @@ async function startEvaluation(scenario=null,sample=0,autoplay=!motion.matches){
     sampleSelect.closest("label").hidden=initial.samples<2;
     seq=[initial.frame];floor=initial.floor;
     state.tick=0;state.play=autoplay;key="";
-    $("tick").max=0;
     buildScene();update();drawScene();
     evaluationStatus("");
   }catch(error){
@@ -190,7 +189,6 @@ async function nextEvaluationFrame(){
     if(evaluation!==live)return;
     seq.push(frame);
     evaluation.result=result;
-    $("tick").max=maxTick();
     update();drawScene();
   }catch(error){
     if(evaluation!==live)return;
@@ -238,7 +236,6 @@ function activate(phase, scenario){
   ({floor,frames:seq}=info.scenarios[state.scenario]);
   if(runnable)seq=seq.slice(0,1);
   buildScene();key="";
-  $("tick").max=maxTick();
   update();drawScene();
 }
 function selectUnit(i, inspect=false){
@@ -284,11 +281,14 @@ function update(){
   $("play").textContent=state.play?"Pause":"Play";
   for(const id of ["orbit","plan","follow"])$(id).setAttribute("aria-pressed",String(id===state.mode));
   if(!u)return;
-  const currentKey=[state.phase,state.scenario,index,state.selected,visibleEndTick()].join("/");
+  const end=visibleEndTick(), slider=$("tick");
+  if(Number(slider.max)!==end)slider.max=end;
+  if(Number(slider.value)!==index)slider.value=index;
+  const currentKey=[state.phase,state.scenario,index,state.selected,end].join("/");
   if(currentKey===key)return;
   key=currentKey;
-  $("tick").value=index;label("readout",tickText(index)+" / "+tickText(visibleEndTick()));
-  $("tick").setAttribute("aria-valuetext","Tick "+index+" of "+visibleEndTick());
+  label("readout",tickText(index)+" / "+tickText(end));
+  slider.setAttribute("aria-valuetext","Tick "+index+" of "+end);
   label("unitCount",String(fleet(f).length).padStart(2,"0")+" ON FLOOR");
   label("unitTitle",unitNames[state.selected]);
   const selectedOrder=shift?.orders?.find(o=>o.id===u.order_id);
