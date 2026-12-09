@@ -61,8 +61,17 @@
       <p id="detail-notes" hidden></p>
       <section class="saved-curve" aria-labelledby="detail-curve-heading">
         <h3 id="detail-curve-heading">Learning curve</h3>
-        <canvas id="detail-curve" width="960" height="224" role="img" aria-label="Training return by episode"></canvas>
-        <p id="detail-curve-caption"></p>
+        <figure>
+          <canvas id="detail-curve" width="960" height="224" role="img" aria-label="Training return by episode" aria-describedby="detail-curve-description"></canvas>
+          <figcaption id="detail-curve-description">
+            <ul id="detail-curve-key" class="chart-key" aria-label="Chart legend">
+              <li class="chart-key-dot">Episode return</li>
+              <li class="chart-key-trend">25-episode rolling average</li>
+              <li class="chart-key-zero">Zero return</li>
+            </ul>
+            <p id="detail-curve-caption"></p>
+          </figcaption>
+        </figure>
       </section>
       <div class="detail-columns">
         <section aria-labelledby="detail-settings-heading">
