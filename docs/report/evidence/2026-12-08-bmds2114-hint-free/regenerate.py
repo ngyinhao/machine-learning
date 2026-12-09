@@ -155,7 +155,14 @@ def check_report(report, records):
     expected = {(row["phase"], row["algorithm"], row["stage"]):
                 f"{row['passes']}/{row['trials']}" for row in records}
     text = report.read_text(encoding="utf-8")
-    section = text.split("## 6.4 ", 1)[1].split("# 7. ", 1)[0]
+    heading = re.search(
+        r"^## 6\.\d+ (?:Initial screening results|Before-and-after comparison across all phases)$",
+        text,
+        flags=re.MULTILINE,
+    )
+    if heading is None:
+        raise ValueError("Report is missing the initial screening results section")
+    section = re.split(r"^#{1,2} ", text[heading.end():], maxsplit=1, flags=re.MULTILINE)[0]
     seen = set()
     phase = None
     for line in section.splitlines():
@@ -171,7 +178,7 @@ def check_report(report, records):
                     seen.add(key)
     if seen != expected.keys():
         raise ValueError("Report is missing common-screen comparison cells")
-    print(f"Matched all {len(seen)} §6.4 pass counts and denominators.")
+    print(f"Matched all {len(seen)} initial-screen pass counts and denominators.")
 
 
 def write_table(name, records):
@@ -186,7 +193,7 @@ def write_table(name, records):
 def main():
     parser = argparse.ArgumentParser(description="Rebuild the report's trial aggregates from archived originals.")
     parser.add_argument("--verify", action="store_true", help="Verify every archived member with SHA-256.")
-    parser.add_argument("--report", type=Path, help="Cross-check the report's Section 6.4 comparison cells.")
+    parser.add_argument("--report", type=Path, help="Cross-check the report's initial-screen comparison cells.")
     args = parser.parse_args()
     exports = load_exports(args.verify)
     common = common_screen(exports)
