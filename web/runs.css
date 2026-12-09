@@ -36,7 +36,11 @@
 .outcome-list strong { color: var(--ink); font-weight: 650; }
 #detail-notes { margin-top: 16px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .saved-curve, .saved-evaluation { margin-top: 25px; }
-.saved-curve canvas { display: block; width: 100%; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; }
+.saved-curve { --chart-dot: #536d60; --chart-zero: #737b72; }
+.saved-curve figure { margin: 6px 0 0; }
+.saved-curve canvas { width: 100%; height: clamp(155px, 29vw, 224px); background: var(--surface); border: 1px solid var(--line); border-radius: 10px; }
+.saved-curve .chart-key { margin-top: 8px; font-size: .8rem; }
+.saved-curve :is(canvas, .chart-key)[hidden] { display: none; }
 .saved-curve p, .saved-evaluation p { color: var(--muted); margin: 6px 0 12px; font-size: .88rem; }
 @media (max-width: 700px) {
   .library-topbar { flex-wrap: wrap; gap: 8px; padding: 10px 0; }

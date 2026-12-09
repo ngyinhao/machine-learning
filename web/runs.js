@@ -96,29 +96,98 @@ function setting(label, value) {
   return [term, result];
 }
 
-function renderCurve(history) {
+const curveWindow = 25;
+let curveReturns = [];
+
+function paintCurve() {
   const canvas = byId("detail-curve");
+  const width = canvas.clientWidth;
+  const height = canvas.clientHeight;
+  if (!curveReturns.length || !width || !height) return;
+  const ratio = window.devicePixelRatio || 1;
+  canvas.width = Math.round(width * ratio);
+  canvas.height = Math.round(height * ratio);
   const context = canvas.getContext("2d");
-  const returns = history.map((episode) => episode.reward);
-  const low = Math.min(...returns);
-  const high = Math.max(...returns);
-  const min = Math.min(0, low);
-  const max = Math.max(0, high);
-  const x = (index) => 20 + index * (canvas.width - 40) / Math.max(returns.length - 1, 1);
-  const y = (reward) => canvas.height - 20 - (reward - min) * (canvas.height - 40) / Math.max(max - min, 1);
-  context.clearRect(0, 0, canvas.width, canvas.height);
+  context.scale(ratio, ratio);
+  const style = getComputedStyle(canvas);
+  const color = (property) => style.getPropertyValue(property).trim();
+  const count = curveReturns.length;
+  const lowest = Math.floor(Math.min(-100, ...curveReturns) / 50) * 50;
+  const highest = Math.ceil(Math.max(100, ...curveReturns) / 50) * 50;
+  const ticks = [lowest, 0, highest];
+  const fontSize = parseFloat(style.fontSize) * 0.8;
+  context.font = `${fontSize}px ${style.fontFamily}`;
+  context.textBaseline = "middle";
+  const left = Math.ceil(Math.max(...ticks.map((value) => context.measureText(number(value, 0)).width))) + 16;
+  const right = width - 14;
+  const top = 14;
+  const bottom = height - fontSize * 3.5;
+  if (right <= left || bottom <= top) return;
+  const x = (episode) => left + (right - left) * episode / count;
+  const y = (reward) => bottom - (bottom - top) * (reward - lowest) / (highest - lowest);
+
+  context.fillStyle = color("--muted");
+  context.textAlign = "right";
+  for (const tick of ticks) {
+    const vertical = y(tick);
+    context.strokeStyle = color(tick === 0 ? "--chart-zero" : "--line");
+    context.setLineDash(tick === 0 ? [4, 3] : []);
+    context.beginPath();
+    context.moveTo(left, vertical);
+    context.lineTo(right, vertical);
+    context.stroke();
+    context.fillText(number(tick, 0), left - 8, vertical);
+  }
+  context.setLineDash([]);
+  context.textAlign = "left";
+  context.fillText("0", left, bottom + fontSize);
+  context.textAlign = "right";
+  context.fillText(number(count, 0), right, bottom + fontSize);
+  context.textAlign = "center";
+  const middleEpisode = Math.floor(count / 2);
+  if (middleEpisode) context.fillText(number(middleEpisode, 0), x(middleEpisode), bottom + fontSize);
+  context.fillText("Training episode", (left + right) / 2, bottom + fontSize * 2.5);
+
+  const dotRadius = count <= 200 ? 2.5 : 1.5;
+  context.fillStyle = color("--chart-dot");
+  context.globalAlpha = 0.8;
+  curveReturns.forEach((reward, index) => {
+    context.beginPath();
+    context.arc(x(index + 1), y(reward), dotRadius, 0, Math.PI * 2);
+    context.fill();
+  });
+  context.globalAlpha = 1;
+
+  let windowTotal = 0;
+  let average = 0;
   context.beginPath();
-  context.moveTo(x(0), y(0));
-  context.lineTo(x(returns.length - 1), y(0));
-  context.strokeStyle = "#a6a99e";
+  curveReturns.forEach((reward, index) => {
+    windowTotal += reward;
+    if (index >= curveWindow) windowTotal -= curveReturns[index - curveWindow];
+    average = windowTotal / Math.min(index + 1, curveWindow);
+    if (index === 0) context.moveTo(x(1), y(average));
+    else context.lineTo(x(index + 1), y(average));
+  });
+  const trendColor = color("--orange");
+  context.strokeStyle = trendColor;
+  context.lineWidth = 2.25;
+  context.lineJoin = "round";
   context.stroke();
   context.beginPath();
-  context.moveTo(x(0), y(returns[0]));
-  returns.forEach((reward, index) => context.lineTo(x(index), y(reward)));
-  context.strokeStyle = "#1e6752";
-  context.lineWidth = 2;
-  context.stroke();
-  byId("detail-curve-caption").textContent = `Training return across ${number(returns.length, 0)} episodes · range ${number(low, 2)} to ${number(high, 2)}`;
+  context.arc(x(count), y(average), 3, 0, Math.PI * 2);
+  context.fillStyle = trendColor;
+  context.fill();
+}
+
+function renderCurve(history) {
+  curveReturns = history.map((episode) => episode.reward);
+  const count = curveReturns.length;
+  byId("detail-curve").hidden = !count;
+  byId("detail-curve-key").hidden = !count;
+  byId("detail-curve-caption").textContent = count
+    ? `Training return across ${number(count, 0)} ${count === 1 ? "episode" : "episodes"} · range ${number(Math.min(...curveReturns), 2)} to ${number(Math.max(...curveReturns), 2)}`
+    : "No episode returns were recorded.";
+  paintCurve();
 }
 
 function renderEvaluation(replay) {
@@ -245,4 +314,5 @@ async function start() {
   }
 }
 
+new ResizeObserver(paintCurve).observe(byId("detail-curve"));
 start();
