@@ -325,7 +325,31 @@ def save_training_run(page, name):
     return factory_href
 
 
-def check_saved_run_library(browser, url, records, hosted):
+def check_hosted_archive_limit(context, url, archive, maximum_episodes):
+    headers = {"X-Preview-Identity": "archive-limit-check"}
+    archive["run_id"] = "f" * 32
+    archive["name"] = "Episode limit sample"
+    archive["config"]["episodes"] = maximum_episodes
+    archive["summary"]["episodes"] = maximum_episodes
+    archive["history"] = [
+        {"episode": index + 1, "reward": 0, "steps": 1, "outcome": "timeout"}
+        for index in range(maximum_episodes)
+    ]
+    response = context.request.post(f"{url}/api/runs", headers=headers, data={"archive": archive})
+    assert response.status == 201, response.text()
+    saved_url = f"{url}/api/runs/{archive['run_id']}"
+    response = context.request.get(saved_url, headers=headers)
+    assert response.ok and len(response.json()["archive"]["history"]) == maximum_episodes
+
+    archive["run_id"] = "e" * 32
+    archive["config"]["episodes"] += 1
+    archive["summary"]["episodes"] += 1
+    archive["history"].append({"episode": maximum_episodes + 1, "reward": 0, "steps": 1, "outcome": "timeout"})
+    response = context.request.post(f"{url}/api/runs", headers=headers, data={"archive": archive})
+    assert response.status == 400, response.text()
+
+
+def check_saved_run_library(browser, url, records, hosted, maximum_episodes):
     context = browser.new_context(viewport={"width": 390, "height": 844}, reduced_motion="reduce")
     try:
         page = context.new_page()
@@ -348,6 +372,16 @@ def check_saved_run_library(browser, url, records, hosted):
         expect(page.locator("#replay-run option")).to_have_count(2, timeout=20000)
         page.get_by_role("link", name="View results", exact=True).click()
         expect(page.locator("#library-status")).to_have_text(f"{len(records)} saved runs.")
+        newer_phase, first_navigation, latest_navigation = (record[0] for record in records)
+        sort = page.get_by_label("Sort by")
+        names = page.locator("#run-rows tr td:first-child")
+        expect(sort).to_have_value("phase")
+        expect(names).to_have_text([latest_navigation, first_navigation, newer_phase])
+        sort.select_option("newest")
+        expect(names).to_have_text([newer_phase, latest_navigation, first_navigation])
+        sort.select_option("phase")
+        expect(names).to_have_text([latest_navigation, first_navigation, newer_phase])
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
         for name, phase, href in records:
             page.get_by_role("row").filter(has_text=name).get_by_role("button", name="Review").click()
             expect(page.locator("#detail-name")).to_have_text(name)
@@ -406,6 +440,8 @@ def check_saved_run_library(browser, url, records, hosted):
             ).json() == {"runs": []}
             assert context.request.delete(saved_url, headers={"X-Preview-Identity": "anonymous"}).status == 401
             assert context.request.delete(saved_url, headers={"X-Preview-Identity": "other-owner"}).status == 404
+            check_hosted_archive_limit(context, url, context.request.get(saved_url).json()["archive"], maximum_episodes)
+        sort.select_option("newest")
         page.get_by_role("row").filter(has_text=saved_name).get_by_role("button", name="Review").click()
         expect(page.locator("#detail-name")).to_have_text(saved_name)
         page.once("dialog", lambda dialog: dialog.dismiss())
@@ -414,6 +450,7 @@ def check_saved_run_library(browser, url, records, hosted):
         page.once("dialog", lambda dialog: dialog.accept())
         page.locator("#delete-run").click()
         expect(page.get_by_role("row").filter(has_text=saved_name)).to_have_count(0)
+        expect(sort).to_have_value("newest")
         assert context.request.get(saved_url).status == 404
         assert len(context.request.get(f"{url}/api/runs").json()["runs"]) == len(records) - 1
     finally:
@@ -1107,26 +1144,28 @@ def check_browser(url, channel, hosted=False):
                 check_single_robot_algorithms(page)
                 provenance = check_reward_weights(page)
                 expect(page.locator("#error")).to_be_hidden()
-                choose_setting(page, "algorithm", "ppo")
-                choose_setting(page, "fleet-policy-mode", "sampled")
-                page.locator("#start").click()
-                expect(page.locator("#status")).to_have_text("Complete", timeout=25000)
-                first_name = "PPO shift sample"
-                first_href = save_training_run(page, first_name)
-                expect(page.locator("#run-save-status")).to_contain_text(first_name)
-                assert save_training_run(page, first_name) == first_href
+                maximum_episodes = int(page.locator("#episodes").get_attribute("max"))
                 choose_setting(page, "environment", "navigation")
                 choose_setting(page, "algorithm", "q_learning")
                 page.locator("#start").click()
                 expect(page.locator("#status")).to_have_text("Complete", timeout=25000)
                 second_name = "Q-learning navigation sample"
                 second_href = save_training_run(page, second_name)
-                assert second_href != first_href
                 choose_setting(page, "algorithm", "dqn")
                 page.locator("#start").click()
                 expect(page.locator("#status")).to_have_text("Complete", timeout=25000)
                 third_name = "DQN navigation sample"
                 third_href = save_training_run(page, third_name)
+                choose_setting(page, "environment", "continuous_fulfillment")
+                choose_setting(page, "algorithm", "ppo")
+                page.locator("#start").click()
+                expect(page.locator("#status")).to_have_text("Complete", timeout=25000)
+                choose_setting(page, "fleet-policy-mode", "sampled")
+                first_name = "PPO shift sample"
+                first_href = save_training_run(page, first_name)
+                expect(page.locator("#run-save-status")).to_contain_text(first_name)
+                assert save_training_run(page, first_name) == first_href
+                assert second_href != first_href
                 assert third_href not in (first_href, second_href)
                 check_charging_study_import(page, provenance)
                 page.context.close()
@@ -1134,7 +1173,7 @@ def check_browser(url, channel, hosted=False):
                     (first_name, "Continuous fulfillment", first_href),
                     (second_name, "Navigation", second_href),
                     (third_name, "Navigation", third_href),
-                ], hosted)
+                ], hosted, maximum_episodes)
                 grid_page = browser.new_page(viewport={"width": 1536, "height": 900}, reduced_motion="no-preference")
                 grid_page.set_default_timeout(5000)
                 grid_page.on("pageerror", lambda error: errors.append(str(error)))
