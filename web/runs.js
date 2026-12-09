@@ -1,7 +1,7 @@
 "use strict";
 
 const byId = (id) => document.getElementById(id);
-const phaseName = (environment) => ({
+const phaseNames = {
   navigation: "V0 · Navigation",
   stocked_racks: "V1 · Stocked racks",
   charging_dock: "V2 · Charging dock",
@@ -10,7 +10,10 @@ const phaseName = (environment) => ({
   shared_aisles: "V5 · Shared aisles",
   two_learning_robots: "V6 · Two learning robots",
   continuous_fulfillment: "V7 · Continuous fulfillment",
-})[environment] ?? environment;
+};
+const phaseOrder = new Map(Object.keys(phaseNames).map((environment, index) => [environment, index]));
+const phaseName = (environment) => phaseNames[environment] ?? environment;
+const phaseRank = (environment) => phaseOrder.get(environment) ?? phaseOrder.size;
 const learnerName = (algorithm) => ({
   q_learning: "Q-learning",
   sarsa: "SARSA",
@@ -42,10 +45,13 @@ function outcomeLabel(outcome) {
   }[outcome] ?? outcome;
 }
 
-function renderRows(runs) {
+const runSort = byId("run-sort");
+let libraryRuns = [];
+
+function renderRows() {
   const rows = byId("run-rows");
   rows.closest(".run-table-wrap").nextElementSibling?.remove();
-  if (!runs.length) {
+  if (!libraryRuns.length) {
     rows.replaceChildren();
     const empty = document.createElement("p");
     empty.className = "empty-library";
@@ -53,6 +59,9 @@ function renderRows(runs) {
     rows.closest(".run-table-wrap").after(empty);
     return;
   }
+  const runs = runSort.value === "phase"
+    ? [...libraryRuns].sort((left, right) => phaseRank(left.environment) - phaseRank(right.environment))
+    : libraryRuns;
   rows.replaceChildren(...runs.map((run) => {
     const row = document.createElement("tr");
     const values = [
@@ -76,6 +85,15 @@ function renderRows(runs) {
     row.append(action);
     return row;
   }));
+}
+
+runSort.addEventListener("change", renderRows);
+
+async function loadRuns() {
+  const { runs } = await request("/api/runs");
+  libraryRuns = runs;
+  renderRows();
+  return runs;
 }
 
 function detailMetric(label, value) {
@@ -293,7 +311,7 @@ byId("delete-run").addEventListener("click", async () => {
       history.replaceState(null, "", window.location.pathname);
     }
     byId("library-status").textContent = `Deleted “${run.name}”.`;
-    renderRows((await request("/api/runs")).runs);
+    await loadRuns();
   } catch (error) {
     byId("library-status").textContent = error.message;
     if (requestedRun === run.id) byId("delete-run").disabled = false;
@@ -302,8 +320,7 @@ byId("delete-run").addEventListener("click", async () => {
 
 async function start() {
   try {
-    const { runs } = await request("/api/runs");
-    renderRows(runs);
+    const runs = await loadRuns();
     byId("library-status").textContent = runs.length
       ? `${runs.length} saved ${runs.length === 1 ? "run" : "runs"}.`
       : "No saved runs yet.";
