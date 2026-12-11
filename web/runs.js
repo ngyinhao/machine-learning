@@ -62,6 +62,7 @@ const runSort = byId("run-sort");
 const libraryView = byId("library-view");
 const publishAll = byId("publish-all");
 const publishRun = byId("publish-run");
+const shareSandbox = byId("share-sandbox");
 const deleteRun = byId("delete-run");
 const libraryStatus = byId("library-status");
 const initialSelection = new URLSearchParams(location.search);
@@ -335,6 +336,11 @@ function renderDetailActions(record, isPublic) {
   publishRun.hidden = isPublic || !publicRuns;
   publishRun.disabled = publicationPending;
   publishRun.textContent = record.public_id ? "Unpublish run" : "Publish run";
+  const { config, policy } = record.archive;
+  shareSandbox.hidden = isPublic || !record.public_id || config.environment !== "continuous_fulfillment"
+    || ![1, 2].includes(policy?.version) || !policy.weights_gzip;
+  shareSandbox.disabled = publicationPending;
+  shareSandbox.textContent = record.sandbox_enabled ? "Disable Live Sandbox" : "Allow Live Sandbox";
   deleteRun.hidden = isPublic;
   deleteRun.disabled = publicationPending;
 }
@@ -350,7 +356,7 @@ function clearDetail() {
 async function openRun(id, isPublic = false) {
   const selection = { id, isPublic };
   requestedRun = selection;
-  publishRun.disabled = deleteRun.disabled = true;
+  publishRun.disabled = shareSandbox.disabled = deleteRun.disabled = true;
   libraryStatus.textContent = "Loading saved run…";
   try {
     const run = await request(`/api/${isPublic ? "public-runs" : "runs"}/${encodeURIComponent(id)}`);
@@ -371,7 +377,7 @@ deleteRun.addEventListener("click", async () => {
   const run = currentRun?.record;
   if (!run || currentRun.isPublic || !window.confirm(`Permanently delete “${run.name}” and its saved policy and replay?`)) return;
   const selection = requestedRun;
-  deleteRun.disabled = true;
+  deleteRun.disabled = shareSandbox.disabled = true;
   try {
     await request(`/api/runs/${encodeURIComponent(run.id)}`, "DELETE");
     if (requestedRun === selection) clearDetail();
@@ -379,12 +385,12 @@ deleteRun.addEventListener("click", async () => {
     await refreshRuns();
   } catch (error) {
     libraryStatus.textContent = error.message;
-    if (requestedRun === selection) deleteRun.disabled = false;
+    if (requestedRun === selection) deleteRun.disabled = shareSandbox.disabled = false;
   }
 });
 
 async function updatePublication(path, body, success) {
-  publicationPending = publishRun.disabled = publishAll.disabled = deleteRun.disabled = true;
+  publicationPending = publishRun.disabled = publishAll.disabled = shareSandbox.disabled = deleteRun.disabled = true;
   try {
     const result = await request(path, "POST", body);
     await refreshRuns();
@@ -404,8 +410,19 @@ publishRun.addEventListener("click", () => {
   if (!run || currentRun.isPublic || publicationPending) return;
   const published = !run.public_id;
   updatePublication(`/api/runs/${encodeURIComponent(run.id)}/publication`, { published }, (result) => {
-    run.public_id = result.public_id;
+    Object.assign(run, result);
     return `${published ? "Published" : "Unpublished"} “${run.name}”.`;
+  });
+});
+
+shareSandbox.addEventListener("click", () => {
+  const run = currentRun?.record;
+  if (!run?.public_id || currentRun.isPublic || publicationPending) return;
+  const sandbox_enabled = !run.sandbox_enabled;
+  if (sandbox_enabled && !window.confirm(`Allow anyone who can access this Site to load and download the learned checkpoint for “${run.name}”?`)) return;
+  updatePublication(`/api/runs/${encodeURIComponent(run.id)}/publication`, { sandbox_enabled }, (result) => {
+    run.sandbox_enabled = result.sandbox_enabled;
+    return `Live Sandbox access ${sandbox_enabled ? "enabled" : "disabled"} for “${run.name}”.`;
   });
 });
 

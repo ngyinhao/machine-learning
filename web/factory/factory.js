@@ -4,6 +4,7 @@ const $=id=>document.getElementById(id);
 const query=new URLSearchParams(location.search);
 const runId=query.get("run");
 const publicId=query.get("public");
+const sandboxRequested=query.get("sandbox")==="1";
 const runSelection=publicId?{public:publicId}:{run:runId};
 const referenceData=window.factoryReplays;
 const phases=[
@@ -14,7 +15,8 @@ const phases=[
 async function loadSavedRun(){
   const id=publicId??runId;
   if(!id)return null;
-  const response=await fetch(`/api/${publicId?"public-runs":"runs"}/${encodeURIComponent(id)}`);
+  const sandboxSearch=publicId&&sandboxRequested?"?sandbox=1":"";
+  const response=await fetch(`/api/${publicId?"public-runs":"runs"}/${encodeURIComponent(id)}${sandboxSearch}`);
   const payload=await response.json();
   if(!response.ok)throw new Error(payload.error||"Saved run could not be loaded.");
   const factory=payload.archive?.factory;
@@ -48,9 +50,11 @@ const data=savedRun?savedRunData(savedRun):referenceData;
 const requestedPhase=query.has("phase")?Number(query.get("phase")):7;
 const initialPhase=savedRun?data.phases.findIndex(Boolean):data.phases[requestedPhase]?requestedPhase:7;
 const immersive=document.body.classList.contains("floor-mode");
-const runnable=immersive&&[1,2].includes(savedRun?.archive.policy?.version);
-const sandboxAvailable=immersive&&initialPhase===7&&(runnable||(!savedRun&&!savedRunError));
-const sandboxMode=sandboxAvailable&&query.get("sandbox")==="1";
+const hasPolicy=[1,2].includes(savedRun?.archive.policy?.version);
+const runnable=immersive&&hasPolicy&&(!publicId||sandboxRequested);
+const sandboxAvailable=immersive&&initialPhase===7&&(hasPolicy||
+  (publicId&&!sandboxRequested&&savedRun?.sandbox_enabled)||(!savedRun&&!savedRunError));
+const sandboxMode=sandboxAvailable&&sandboxRequested;
 const sandboxHistory=240;
 const canvas=$("scene"), labelCanvas=$("sceneLabels"), ctx=labelCanvas.getContext("2d");
 const renderStatus=$("sceneStatus");
@@ -132,12 +136,13 @@ async function loadRunOptions(){
 
   const [mine,published]=await Promise.allSettled([
     fetchRunOptions("/api/runs",401),
-    sandboxMode?[]:fetchRunOptions("/api/public-runs",404),
+    fetchRunOptions("/api/public-runs",404),
   ]);
   const matchesPhase=run=>!immersive||run.environment===phases[state.phase];
   const myRuns=(mine.value??[]).filter(matchesPhase);
   const myPublicIds=new Set(myRuns.map(run=>run.public_id).filter(Boolean));
-  const publicRuns=(published.value??[]).filter(run=>matchesPhase(run)&&!myPublicIds.has(run.id));
+  const publicRuns=(published.value??[]).filter(run=>
+    matchesPhase(run)&&!myPublicIds.has(run.id)&&(!sandboxMode||run.sandbox_enabled));
   if(savedRun&&publicId&&!myPublicIds.has(publicId)&&!publicRuns.some(run=>run.id===publicId)){
     publicRuns.push(savedRun);
   }
@@ -288,10 +293,13 @@ function updateRunControls(info){
   label("runContext",sandboxMode?`${savedRun?.name??"Deterministic dispatch"} · Live Sandbox`:
     savedRun?`${savedRun.name} · ${runnable?"Live evaluation":"Recorded replay"}`:`V${state.phase} · Reference demo`);
   label("replayDescription",sandboxMode
-    ?savedRun?"Your saved policy runs with greedy action selection. Dispatch receives the same parcels at the same ticks.":"Deterministic dispatch controls the robots. Choose a saved V7 policy to compare."
+    ?savedRun?"The saved policy runs with greedy action selection. Dispatch receives the same parcels at the same ticks.":"Deterministic dispatch controls the robots. Choose a saved V7 policy to compare."
     :runnable
     ?"The saved policy chooses actions in a fresh simulation. Its learned parameters stay fixed throughout the evaluation."
     :savedRunError||info.description);
+  if(publicId&&savedRun&&sandboxRequested&&!sandboxMode){
+    label("replayDescription","Live Sandbox access is unavailable for this published run. You can watch its recorded replay.");
+  }
   if(loopsReference()){
     label("replayDescription",`${info.description} This recorded reference shift repeats. Select a saved V7 policy to run a live evaluation.`);
   }
