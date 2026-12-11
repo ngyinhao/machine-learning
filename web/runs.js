@@ -14,12 +14,11 @@ const phaseNames = {
 const phaseOrder = new Map(Object.keys(phaseNames).map((environment, index) => [environment, index]));
 const phaseName = (environment) => phaseNames[environment] ?? environment;
 const phaseRank = (environment) => phaseOrder.get(environment) ?? phaseOrder.size;
+const runNames = new Intl.Collator("en", { sensitivity: "base" });
 const learnerName = (algorithm) => ({
   q_learning: "Q-learning",
   sarsa: "SARSA",
   dqn: "DQN",
-  reinforce: "REINFORCE",
-  actor_critic: "Actor–Critic",
   ppo: "PPO",
 })[algorithm] ?? algorithm;
 const number = (value, digits = 1) => Number(value).toLocaleString("en-US", { maximumFractionDigits: digits });
@@ -88,7 +87,9 @@ function renderRows() {
     return;
   }
   const runs = runSort.value === "phase"
-    ? [...libraryRuns].sort((left, right) => phaseRank(left.environment) - phaseRank(right.environment))
+    ? [...libraryRuns].sort((left, right) =>
+      phaseRank(left.environment) - phaseRank(right.environment) || runNames.compare(left.name, right.name)
+    )
     : libraryRuns;
   rows.replaceChildren(...runs.map((run) => {
     const row = document.createElement("tr");

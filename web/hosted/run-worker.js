@@ -6,7 +6,8 @@ const phases = [
   "navigation", "stocked_racks", "charging_dock", "pack_and_stage", "multiple_layouts",
   "shared_aisles", "two_learning_robots", "continuous_fulfillment",
 ];
-const learners = ["q_learning", "sarsa", "dqn", "reinforce", "actor_critic", "ppo"];
+const learners = ["q_learning", "sarsa", "dqn", "ppo"];
+const supportedAlgorithm = `algorithm IN (${learners.map((learner) => `'${learner}'`).join(", ")})`;
 const metadataColumns = "id, name, environment, algorithm, episodes, saved_at";
 
 function json(value, status = 200) {
@@ -78,6 +79,9 @@ async function saveRun(request, env, owner) {
     const saved = await env.RUN_ARCHIVES.get(key);
     if (!saved) return errorResponse("The run could not be read back. Try saving again.", 503);
     archive = await saved.json();
+    if (!learners.includes(archive.config.algorithm)) {
+      return errorResponse("This saved run uses an unavailable learner.", 409);
+    }
   }
   const metadata = {
     id,
@@ -95,14 +99,16 @@ async function saveRun(request, env, owner) {
 
 async function listRuns(env, owner) {
   const result = await env.RUNS_DB.prepare(
-    `SELECT ${metadataColumns}, public_id FROM saved_runs WHERE owner_id = ? ORDER BY saved_at DESC`,
+    `SELECT ${metadataColumns}, public_id FROM saved_runs
+     WHERE owner_id = ? AND ${supportedAlgorithm} ORDER BY saved_at DESC`,
   ).bind(owner).all();
   return json({ runs: result.results });
 }
 
 async function getRun(env, owner, id) {
   const record = await env.RUNS_DB.prepare(
-    `SELECT ${metadataColumns}, public_id, archive_key FROM saved_runs WHERE owner_id = ? AND id = ?`,
+    `SELECT ${metadataColumns}, public_id, archive_key FROM saved_runs
+     WHERE owner_id = ? AND id = ? AND ${supportedAlgorithm}`,
   ).bind(owner, id).first();
   if (!record) return errorResponse("Saved run not found.", 404);
   const { archive_key: key, ...metadata } = record;
@@ -116,12 +122,13 @@ const publicColumns = "public_id AS id, name, environment, algorithm, episodes, 
 async function publicRuns(env, id) {
   if (!id) {
     const result = await env.RUNS_DB.prepare(
-      `SELECT ${publicColumns} FROM saved_runs WHERE public_id IS NOT NULL ORDER BY saved_at DESC`,
+      `SELECT ${publicColumns} FROM saved_runs
+       WHERE public_id IS NOT NULL AND ${supportedAlgorithm} ORDER BY saved_at DESC`,
     ).all();
     return json({ runs: result.results });
   }
   const record = await env.RUNS_DB.prepare(
-    `SELECT ${publicColumns}, archive_key FROM saved_runs WHERE public_id = ?`,
+    `SELECT ${publicColumns}, archive_key FROM saved_runs WHERE public_id = ? AND ${supportedAlgorithm}`,
   ).bind(id).first();
   if (!record) return errorResponse("Published run not found.", 404);
   const { archive_key: key, ...metadata } = record;
@@ -137,7 +144,8 @@ async function updatePublication(request, env, owner, id) {
   }
   if (!id) {
     const result = await env.RUNS_DB.prepare(
-      "UPDATE saved_runs SET public_id = lower(hex(randomblob(16))) WHERE owner_id = ? AND public_id IS NULL",
+      `UPDATE saved_runs SET public_id = lower(hex(randomblob(16)))
+       WHERE owner_id = ? AND public_id IS NULL AND ${supportedAlgorithm}`,
     ).bind(owner).run();
     return json({ published: result.meta.changes });
   }
@@ -145,7 +153,7 @@ async function updatePublication(request, env, owner, id) {
   if (typeof body?.published !== "boolean") return errorResponse("Specify whether to publish the run.", 400);
   const row = await env.RUNS_DB.prepare(
     `UPDATE saved_runs SET public_id = CASE WHEN ? THEN COALESCE(public_id, lower(hex(randomblob(16)))) ELSE NULL END
-     WHERE owner_id = ? AND id = ? RETURNING public_id`,
+     WHERE owner_id = ? AND id = ? AND ${supportedAlgorithm} RETURNING public_id`,
   ).bind(Number(body.published), owner, id).first();
   return row ? json(row) : errorResponse("Saved run not found.", 404);
 }
