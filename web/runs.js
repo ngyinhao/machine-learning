@@ -162,7 +162,7 @@ function setting(label, value) {
   return [term, result];
 }
 
-const curveWindow = 25;
+const curveWindow = trainingMetricWindow;
 let curveReturns = [];
 
 function paintCurve() {
@@ -285,16 +285,13 @@ function renderDetail(record, isPublic) {
   byId("run-detail").hidden = false;
   byId("detail-name").textContent = record.name;
   byId("detail-meta").textContent = `${phaseName(config.environment)} · ${learnerName(config.algorithm)} · seed ${config.seed} · saved ${savedAt(record.saved_at)}`;
-  const shift = config.environment === "continuous_fulfillment";
-  const fleet = config.environment === "two_learning_robots";
-  const completion = shift || fleet
-    ? number(history.reduce((total, episode) => total + episode.orders_completed, 0), 0)
-    : `${number(summary.completion_rate * 100)}%`;
+  const recent = summarizeTrainingWindow(history);
+  const windowLabel = trainingWindowLabel(recent.count);
   byId("detail-metrics").replaceChildren(
     detailMetric("Episodes", number(summary.episodes, 0)),
-    detailMetric(shift || fleet ? "Orders staged" : "Completion", completion),
-    detailMetric("Mean return", number(summary.mean_return, 2)),
-    detailMetric("Last result", outcomeLabel(summary.last_episode?.outcome ?? "—")),
+    detailMetric(`${trainingCompletionLabel(config.environment)} · ${windowLabel}`, formatTrainingCompletion(recent.completion)),
+    detailMetric(`Mean return · ${windowLabel}`, formatTrainingReturn(recent.meanReturn)),
+    detailMetric("Mean return · all episodes", formatTrainingReturn(summary.mean_return)),
   );
   const notes = byId("detail-notes");
   notes.hidden = !archive.notes;

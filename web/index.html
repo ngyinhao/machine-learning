@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="/styles.css">
   <script src="/episode-grid.js" defer></script>
   <script src="/warehouse-map.js" defer></script>
+  <script src="/training-metrics.js" defer></script>
   <script src="/dashboard.js" defer></script>
 </head>
 <body>
@@ -419,8 +420,8 @@
             </div>
             <dl class="stats" aria-label="Training summary">
               <div><dt>Episodes</dt><dd id="episode-stat">0 <small>/ 1,500</small></dd></div>
-              <div><dt><span id="completion-label">Completion rate</span> <small>last 25</small></dt><dd id="success-stat">—</dd></div>
-              <div><dt>Mean return <small>last 25</small></dt><dd id="reward-stat">—</dd></div>
+              <div><dt><span id="completion-label">Completion rate</span> <small id="completion-window">last 25</small></dt><dd id="success-stat">—</dd></div>
+              <div><dt>Mean return <small id="return-window">last 25</small></dt><dd id="reward-stat">—</dd></div>
               <div><dt>Exploration ε</dt><dd id="epsilon-stat">—</dd></div>
             </dl>
             <progress id="progress" max="1500" value="0" aria-label="Training progress" aria-describedby="progress-label"></progress>
@@ -446,6 +447,22 @@
               </figcaption>
             </figure>
           </details>
+          <section id="saved-comparison" class="saved-comparison" aria-labelledby="saved-comparison-heading" hidden>
+            <h3 id="saved-comparison-heading">Compare with saved run</h3>
+            <p><a id="saved-comparison-link">Review saved run</a></p>
+            <p id="saved-comparison-status"></p>
+            <table aria-describedby="saved-comparison-status">
+              <caption>Metrics use up to 25 episodes ending at the episode shown. Change appears when training settings and episode counts match.</caption>
+              <thead>
+                <tr><th scope="col">Metric</th><th scope="col">Saved run</th><th scope="col">Rerun</th><th scope="col">Change</th></tr>
+              </thead>
+              <tbody>
+                <tr><th scope="row">Episode</th><td id="compare-saved-count">—</td><td id="compare-rerun-count">—</td><td>—</td></tr>
+                <tr><th scope="row">Mean return</th><td id="compare-saved-return">—</td><td id="compare-rerun-return">—</td><td id="compare-return-change">—</td></tr>
+                <tr><th scope="row" id="compare-completion-label">Completion rate</th><td id="compare-saved-completion">—</td><td id="compare-rerun-completion">—</td><td id="compare-completion-change">—</td></tr>
+              </tbody>
+            </table>
+          </section>
           <section class="run-archive" id="run-archive" aria-labelledby="run-archive-heading" hidden>
             <div>
               <h3 id="run-archive-heading">Keep this result</h3>
