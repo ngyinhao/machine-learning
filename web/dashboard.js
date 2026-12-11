@@ -81,7 +81,6 @@ const trainingTraceLabel = (result) => `Training episode ${number(result.episode
 const episodeGrid = new EpisodeGrid({
   paint: paintGridTrace,
   inspect: inspectGridTrace,
-  dismiss: previewWarehouse,
   setLabel: setLabeledIcon,
   describe: (episode) => ({
     title: `Episode ${number(episode.episode, 0)}`,
@@ -1016,6 +1015,7 @@ function stopPlayback() {
 function setTrace(frames, label, autoplay, duration = 270, mode = "episode", result = null) {
   stopPlayback();
   if (!frames?.length) return;
+  episodeGrid.setMapView(false);
   byId("jump-outcome-status").textContent = "";
   byId("jump-to-outcome").hidden = mode === "preview" || frames.length < 2;
   player.querySelector(".preview-settings").hidden = mode !== "preview";
@@ -1108,15 +1108,24 @@ function closeAnalysis() {
   restoreAnalysis();
 }
 
-function inspectGridTrace({ episode, frames }) {
+function inspectGridTrace({ episode, frames }, fromMap) {
   following = false;
   queuedTrace = null;
   setTrace(frames, trainingTraceLabel(episode), false, 270, "grid", episode);
   refreshCurveSelection();
-  if (analysisSheet.open) {
-    closeAnalysis();
-    byId("floor-heading").focus({ preventScroll: true });
-  }
+  const fromSheet = analysisSheet.open;
+  if (fromSheet) closeAnalysis();
+  if (fromMap || fromSheet) byId("floor-heading").focus();
+}
+
+function openRouteMaps(focusTarget) {
+  following = false;
+  queuedTrace = null;
+  stopPlayback();
+  episodeGrid.clearSelection();
+  refreshCurveSelection();
+  episodeGrid.setMapView(true);
+  focusTarget?.focus();
 }
 
 function terminalFeedback() {
@@ -1248,9 +1257,16 @@ async function advance() {
     if (result.frames) {
       const latest = history.at(-1);
       latestTrace = { frames: result.frames, label: trainingTraceLabel(latest), result: latest };
-      if (following && !playing) setTrace(latestTrace.frames, latestTrace.label, !motion.matches, 110, "episode", latest);
-      else if (following) queuedTrace = latestTrace;
+      const waitingForFirstGroup = !episodeGrid.group;
       episodeGrid.record(latest, result.frames, result.complete);
+      if (following && waitingForFirstGroup && episodeGrid.group) {
+        const traceHasFocus = document.activeElement.closest(".floor");
+        openRouteMaps(traceHasFocus ? byId("route-map-title") : null);
+      } else if (following && !playing) {
+        setTrace(latestTrace.frames, latestTrace.label, !motion.matches, 110, "episode", latest);
+      } else if (following) {
+        queuedTrace = latestTrace;
+      }
     }
     if (result.episodes.length) clearEvaluation();
     if (result.complete) status = "Complete";
@@ -1976,12 +1992,18 @@ play.addEventListener("click", () => {
   }
 });
 
-byId("follow").addEventListener("click", () => {
+function showLatestEpisode() {
   if (!latestTrace) return;
   following = !motion.matches;
   queuedTrace = null;
   setTrace(latestTrace.frames, latestTrace.label, following, 110, "episode", latestTrace.result);
   byId("floor-heading").focus({ preventScroll: true });
+}
+
+byId("follow").addEventListener("click", showLatestEpisode);
+byId("monitor-view").addEventListener("click", () => {
+  if (episodeGrid.showMaps) showLatestEpisode();
+  else openRouteMaps(episodeGrid.selectionButton());
 });
 
 motion.addEventListener("change", () => {
