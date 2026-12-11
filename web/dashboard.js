@@ -30,6 +30,8 @@ const motion = matchMedia("(prefers-reduced-motion: reduce)");
 const feedbackDuration = 440;
 const history = [];
 const averages = [];
+let savedRunComparison;
+let rerunSettingsMatch = false;
 const outcomeLabels = {
   delivered: "Delivered", returned: "Returned to base",
   depleted: "Battery depleted", timeout: "Step limit", shift_ended: "Shift ended with backlog",
@@ -76,7 +78,6 @@ const replayScenario = (result) => {
   return parts.length ? parts.join(" · ") : "static floor";
 };
 const trainingTraceLabel = (result) => `Training episode ${number(result.episode, 0)} · ${outcomeLabel(result)}${layoutSuffix(result)} · Return ${signed(result.reward)}`;
-const completed = (result) => result?.outcome === "delivered" || result?.outcome === "returned";
 const episodeGrid = new EpisodeGrid({
   paint: paintGridTrace,
   inspect: inspectGridTrace,
@@ -755,19 +756,69 @@ function refreshCurveSelection() {
   paintChart();
 }
 
+function setSavedRunComparison(record, href, simulatorStatus) {
+  const { archive } = record;
+  const { seed, ...settings } = collectTrainingSettings();
+  const metrics = summarizeTrainingWindow(archive.history);
+  savedRunComparison = {
+    seed, settings, simulatorStatus, metrics, count: archive.history.length,
+  };
+  const link = byId("saved-comparison-link");
+  link.href = href;
+  link.textContent = `Review ${record.name ?? archive.name ?? "saved run"}`;
+  byId("compare-completion-label").textContent = trainingCompletionLabel(settings.environment);
+  byId("compare-saved-count").textContent = number(savedRunComparison.count, 0);
+  byId("compare-saved-return").textContent = formatTrainingReturn(metrics.meanReturn);
+  byId("compare-saved-completion").textContent = formatTrainingCompletion(metrics.completion);
+  byId("saved-comparison-status").textContent = `Saved seed ${seed}. ${simulatorStatus}. Start training to compare results.`;
+  byId("saved-comparison").hidden = false;
+}
+
+function setRerunComparison(config) {
+  if (!savedRunComparison) return;
+  const { seed, ...settings } = config;
+  rerunSettingsMatch = JSON.stringify(settings) === JSON.stringify(savedRunComparison.settings);
+  const seedStatus = seed === savedRunComparison.seed
+    ? `Same seed (${seed})`
+    : `Different seeds (saved ${savedRunComparison.seed}, rerun ${seed})`;
+  const settingsStatus = rerunSettingsMatch ? "Training settings match" : "Training settings changed";
+  byId("saved-comparison-status").textContent = `${settingsStatus}. ${seedStatus}. ${savedRunComparison.simulatorStatus}.`;
+}
+
+function refreshSavedRunComparison(recent) {
+  if (!savedRunComparison || !runConfig || !history.length) {
+    for (const id of ["compare-rerun-count", "compare-rerun-return", "compare-rerun-completion",
+      "compare-return-change", "compare-completion-change"]) byId(id).textContent = "—";
+    return;
+  }
+  const { count: savedCount, metrics: baseline, settings } = savedRunComparison;
+  const count = Math.min(history.length, savedCount);
+  const rerun = count === history.length ? recent : summarizeTrainingWindow(history, count);
+  const sameEnvironment = runConfig.environment === settings.environment;
+  const aligned = rerunSettingsMatch && count === savedCount && count > 0;
+  const returnChange = aligned && baseline.meanReturn != null ? rerun.meanReturn - baseline.meanReturn : null;
+  const completionChange = aligned && rerun.completion != null && baseline.completion != null
+    ? 100 * (rerun.completion - baseline.completion) : null;
+  byId("compare-rerun-count").textContent = number(count, 0);
+  byId("compare-rerun-return").textContent = formatTrainingReturn(sameEnvironment ? rerun.meanReturn : null);
+  byId("compare-rerun-completion").textContent = formatTrainingCompletion(sameEnvironment ? rerun.completion : null);
+  byId("compare-return-change").textContent = formatTrainingReturn(returnChange);
+  byId("compare-completion-change").textContent = completionChange == null ? "—" : `${formatTrainingReturn(completionChange)} pp`;
+}
+
 function refreshMetrics() {
   const count = history.length;
   const latest = history.at(-1);
-  const recent = history.slice(-25);
-  const success = latest?.released != null
-    ? recent.reduce((total, row) => total + row.orders_completed, 0) / recent.reduce((total, row) => total + row.released, 0)
-    : recent.filter(completed).length / recent.length;
-  byId("completion-label").textContent = hasShift(runConfig?.environment) ? "Orders staged" : "Completion rate";
+  const recent = summarizeTrainingWindow(history);
+  byId("completion-label").textContent = trainingCompletionLabel(runConfig?.environment);
+  byId("completion-window").textContent = trainingWindowLabel(recent.count);
+  byId("return-window").textContent = trainingWindowLabel(recent.count);
   const target = document.createElement("small");
   target.textContent = `/ ${number(total, 0)}`;
   byId("episode-stat").replaceChildren(`${number(count, 0)} `, target);
-  byId("success-stat").textContent = count ? `${number(success * 100, 0)}%` : "—";
-  byId("reward-stat").textContent = count ? signed(averages.at(-1)) : "—";
+  byId("success-stat").textContent = formatTrainingCompletion(recent.completion);
+  byId("reward-stat").textContent = formatTrainingReturn(recent.meanReturn);
+  if (savedRunComparison) refreshSavedRunComparison(recent);
   const epsilonStat = byId("epsilon-stat");
   epsilonStat.textContent = "—";
   if (count) {
@@ -1192,8 +1243,7 @@ async function advance() {
     const firstResults = !history.length && result.episodes.length > 0;
     for (const episode of result.episodes) {
       history.push(episode);
-      const recent = history.slice(-25);
-      averages.push(recent.reduce((sum, item) => sum + item.reward, 0) / recent.length);
+      averages.push(summarizeTrainingWindow(history).meanReturn);
     }
     if (result.frames) {
       const latest = history.at(-1);
@@ -1586,6 +1636,8 @@ async function loadStudySettings(json, { fromSavedRun = false } = {}) {
       ? "This simulator version differs from the saved run. Training results may differ."
       : "Start training to reproduce this policy."}`;
     refreshRunSummary();
+    if (simulatorChanged) return "Simulator version differs";
+    return input.provenance?.simulator_sha256 === undefined ? "Saved simulator version unavailable" : "Simulator version matches";
   } catch (error) {
     feedback.textContent = `Could not load study settings. ${error.message}`;
   }
@@ -1597,14 +1649,18 @@ async function loadSavedStudyRun(savedId, isPublic) {
   try {
     if (!/^[a-f0-9]{32}$/.test(savedId)) throw new Error("Open the run again from Saved Runs.");
     const library = isPublic ? "public-runs" : "runs";
-    const { archive } = await runLibraryRequest(`/api/${library}/${savedId}`);
+    const record = await runLibraryRequest(`/api/${library}/${savedId}`);
+    const { archive } = record;
     const configInput = byId("study-config");
     configInput.value = JSON.stringify({
       config: archive.config,
       provenance: archive.provenance,
       evaluation: archive.study_panel ? { panel: archive.study_panel } : undefined,
     }, null, 2);
-    await loadStudySettings(configInput.value, { fromSavedRun: true });
+    const simulatorStatus = await loadStudySettings(configInput.value, { fromSavedRun: true });
+    if (simulatorStatus) {
+      setSavedRunComparison(record, `/runs.html?${isPublic ? "public" : "run"}=${savedId}`, simulatorStatus);
+    }
   } catch (error) {
     const runLabel = isPublic ? "published" : "saved";
     byId("study-config-status").textContent = `Could not load the ${runLabel} run. ${error.message}`;
@@ -1625,6 +1681,7 @@ setup.addEventListener("submit", async (event) => {
     const result = await request("start", config);
     runId = result.run_id;
     runConfig = result.config;
+    setRerunComparison(config);
     const panel = byId("study-panel");
     for (const option of panel.querySelectorAll('option[value^="charging-"]')) {
       option.hidden = runConfig.environment !== "charging_dock";

@@ -432,6 +432,7 @@ def check_public_runs(browser, page, url, saved_name, saved_url, phase_order):
         expect(visitor_page.locator("#episodes")).to_have_value(str(config["episodes"]))
         expect(visitor_page.locator("#study-panel")).to_have_value("shift-development")
         assert json.loads(visitor_page.locator("#study-config").input_value())["config"] == config
+        expect(visitor_page.locator("#saved-comparison-link")).to_have_attribute("href", f"/runs.html{public_search}")
         expect(visitor_page.locator("#start-config")).to_be_enabled()
         visitor_page.goto(f"{url}/runs.html{public_search}")
         visitor_page.locator("#detail-factory").click()
@@ -455,7 +456,7 @@ def check_public_runs(browser, page, url, saved_name, saved_url, phase_order):
     library_view.select_option("personal")
 
 
-def check_saved_run_library(browser, url, records, hosted, maximum_episodes):
+def check_saved_run_library(browser, url, records, hosted, maximum_episodes, original_shift_metrics):
     context = browser.new_context(viewport={"width": 390, "height": 844}, reduced_motion="reduce")
     try:
         page = context.new_page()
@@ -493,7 +494,9 @@ def check_saved_run_library(browser, url, records, hosted, maximum_episodes):
             page.get_by_role("row").filter(has_text=name).get_by_role("button", name="Review").click()
             expect(page.locator("#detail-name")).to_have_text(name)
             expect(page.locator("#detail-notes")).to_contain_text("Saved from the browser")
-            expect(page.locator("#detail-curve-caption")).to_contain_text("25 episodes")
+            expect(page.locator("#detail-curve-caption")).to_contain_text(
+                "30 episodes" if phase == "Continuous fulfillment" else "25 episodes"
+            )
             expect(page.locator("#detail-evaluation")).to_be_visible()
             expect(page.locator("#detail-settings")).to_contain_text("Simulator SHA-256")
             expect(page.locator("#detail-factory")).to_have_attribute("href", href)
@@ -546,6 +549,12 @@ def check_saved_run_library(browser, url, records, hosted, maximum_episodes):
         saved_url = f"{url}/api/runs/{saved_id}"
         archive = context.request.get(saved_url).json()["archive"]
         page.get_by_role("row").filter(has_text=saved_name).get_by_role("button", name="Review").click()
+        review_metrics = page.locator("#detail-metrics div")
+        expect(review_metrics.filter(has_text="Orders staged · last 25").locator("dd")).to_have_text(original_shift_metrics[0])
+        expect(review_metrics.filter(has_text="Mean return · last 25").locator("dd")).to_have_text(original_shift_metrics[1])
+        expect(review_metrics.filter(has_text="Mean return · all episodes").locator("dd")).not_to_have_text(
+            original_shift_metrics[1]
+        )
         page.get_by_role("link", name="Reproduce study run").click()
         expect(page.locator("#run-settings")).to_be_visible(timeout=25000)
         expect(page.locator("#study-config-status")).to_contain_text(f"Loaded the settings for seed {archive['config']['seed']}.")
@@ -553,6 +562,20 @@ def check_saved_run_library(browser, url, records, hosted, maximum_episodes):
         expect(page.locator("#study-panel")).to_have_value("shift-development")
         page.locator("#start-config").click()
         expect(page.locator("#status")).to_have_text("Complete", timeout=25000)
+        page.locator("#open-outcomes").click()
+        expect(page.locator("#saved-comparison")).to_be_visible()
+        expect(page.locator("#saved-comparison-status")).to_have_text(
+            f"Training settings match. Same seed ({archive['config']['seed']}). Simulator version matches."
+        )
+        expect(page.locator("#compare-saved-count")).to_have_text("30")
+        expect(page.locator("#compare-rerun-count")).to_have_text("30")
+        for metric, original in zip(("completion", "return"), original_shift_metrics):
+            expect(page.locator(f"#compare-saved-{metric}")).to_have_text(original)
+            expect(page.locator(f"#compare-rerun-{metric}")).to_have_text(original)
+        expect(page.locator("#compare-return-change")).to_have_text("0")
+        expect(page.locator("#compare-completion-change")).to_have_text("0 pp")
+        assert page.locator("#saved-comparison table").evaluate("(table) => table.scrollWidth <= table.clientWidth + 1")
+        page.keyboard.press("Escape")
         open_details(page, "#study-evaluation")
         page.locator("#evaluate-study").click()
         with page.expect_download() as download:
@@ -564,6 +587,7 @@ def check_saved_run_library(browser, url, records, hosted, maximum_episodes):
         page.route(saved_url, lambda route: route.fulfill(json={"archive": older_archive}))
         page.goto(f"{url}/train/?reproduce={saved_id}")
         expect(page.locator("#study-config-status")).to_contain_text("Training results may differ.", timeout=25000)
+        expect(page.locator("#saved-comparison-status")).to_contain_text("Simulator version differs")
         expect(page.locator("#seed")).to_have_value(str(archive["config"]["seed"]))
         expect(page.locator("#episodes")).to_have_value(str(archive["config"]["episodes"]))
         expect(page.locator("#start-config")).to_be_enabled()
@@ -1300,8 +1324,11 @@ def check_browser(url, channel, hosted=False):
                 third_href = save_training_run(page, third_name)
                 choose_setting(page, "environment", "continuous_fulfillment")
                 choose_setting(page, "algorithm", "ppo")
-                page.locator("#start").click()
+                page.locator("#configure").click()
+                page.locator("#episodes").fill("30")
+                page.locator("#start-config").click()
                 expect(page.locator("#status")).to_have_text("Complete", timeout=25000)
+                original_shift_metrics = tuple(page.locator(f"#{metric}-stat").inner_text() for metric in ("success", "reward"))
                 choose_setting(page, "fleet-policy-mode", "sampled")
                 open_details(page, "#study-evaluation")
                 page.locator("#study-panel").select_option("shift-development")
@@ -1319,7 +1346,7 @@ def check_browser(url, channel, hosted=False):
                     (first_name, "Continuous fulfillment", first_href),
                     (second_name, "Navigation", second_href),
                     (third_name, "Navigation", third_href),
-                ], hosted, maximum_episodes)
+                ], hosted, maximum_episodes, original_shift_metrics)
                 grid_page = browser.new_page(viewport={"width": 1536, "height": 900}, reduced_motion="no-preference")
                 grid_page.set_default_timeout(5000)
                 grid_page.on("pageerror", lambda error: errors.append(str(error)))

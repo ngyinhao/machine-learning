@@ -24,6 +24,7 @@ ASSETS = {
     "/episode-grid.js": ("episode-grid.js", "text/javascript; charset=utf-8"),
     "/warehouse-map.js": ("warehouse-map.js", "text/javascript; charset=utf-8"),
     "/dashboard.js": ("dashboard.js", "text/javascript; charset=utf-8"),
+    "/training-metrics.js": ("training-metrics.js", "text/javascript; charset=utf-8"),
     "/runs.html": ("runs.html", "text/html; charset=utf-8"),
     "/runs.css": ("runs.css", "text/css; charset=utf-8"),
     "/runs.js": ("runs.js", "text/javascript; charset=utf-8"),
