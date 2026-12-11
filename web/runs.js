@@ -322,8 +322,9 @@ function renderDetail(record, isPublic) {
     return item;
   }));
   const reproduce = byId("detail-reproduce");
-  reproduce.hidden = isPublic;
-  reproduce.href = `/train/?reproduce=${encodeURIComponent(record.id)}`;
+  const reproduceParam = isPublic ? "reproduce-public" : "reproduce";
+  reproduce.href = `/train/?${reproduceParam}=${encodeURIComponent(record.id)}`;
+  reproduce.textContent = isPublic ? "Train with these settings" : "Reproduce study run";
   const factory = byId("detail-factory");
   factory.href = `/?${isPublic ? "public" : "run"}=${encodeURIComponent(record.id)}`;
   renderDetailActions(record, isPublic);

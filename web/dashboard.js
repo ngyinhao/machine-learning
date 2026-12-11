@@ -1591,10 +1591,11 @@ async function loadStudySettings(json, { fromSavedRun = false } = {}) {
 
 byId("load-study-config").addEventListener("click", () => loadStudySettings(byId("study-config").value));
 
-async function loadSavedStudyRun(savedId) {
+async function loadSavedStudyRun(savedId, isPublic) {
   try {
     if (!/^[a-f0-9]{32}$/.test(savedId)) throw new Error("Open the run again from Saved Runs.");
-    const { archive } = await runLibraryRequest(`/api/runs/${savedId}`);
+    const library = isPublic ? "public-runs" : "runs";
+    const { archive } = await runLibraryRequest(`/api/${library}/${savedId}`);
     const configInput = byId("study-config");
     configInput.value = JSON.stringify({
       config: archive.config,
@@ -1603,7 +1604,8 @@ async function loadSavedStudyRun(savedId) {
     }, null, 2);
     await loadStudySettings(configInput.value, { fromSavedRun: true });
   } catch (error) {
-    byId("study-config-status").textContent = `Could not load the saved run. ${error.message}`;
+    const runLabel = isPublic ? "published" : "saved";
+    byId("study-config-status").textContent = `Could not load the ${runLabel} run. ${error.message}`;
   }
 }
 
@@ -2049,8 +2051,10 @@ Promise.all([request("warehouse"), request("hyperparameters")]).then(async ([dat
   updateEnvironmentSettings();
   byId("reward-settings").hidden = false;
   byId("advanced-settings").hidden = false;
-  const savedId = new URLSearchParams(location.search).get("reproduce");
-  if (savedId !== null) await loadSavedStudyRun(savedId);
+  const search = new URLSearchParams(location.search);
+  const publicId = search.get("reproduce-public");
+  const savedId = publicId ?? search.get("reproduce");
+  if (savedId !== null) await loadSavedStudyRun(savedId, publicId !== null);
   status = "Ready";
   previewWarehouse();
   refreshRunSummary();

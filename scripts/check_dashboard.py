@@ -372,6 +372,7 @@ def check_public_runs(browser, page, url, saved_name, saved_url, saved_count):
     public_url = f"{public_library_url}/{public_id}"
     published_archive = owner.get(public_url, headers=anonymous).json()["archive"]
     assert "notes" not in published_archive and "policy" not in published_archive and "run_id" not in published_archive
+    assert published_archive["study_panel"] == "shift-development"
     assert owner.delete(public_url, headers=anonymous).status == 405
     assert owner.post(publication_url, data={"published": True}).json()["public_id"] == public_id
 
@@ -385,6 +386,17 @@ def check_public_runs(browser, page, url, saved_name, saved_url, saved_count):
         expect(visitor_page.locator("#detail-notes")).to_be_hidden()
         expect(visitor_page.locator("#delete-run")).to_be_hidden()
         expect(visitor_page.locator("#publish-run")).to_be_hidden()
+        visitor_page.get_by_role("link", name="Train with these settings").click()
+        expect(visitor_page.locator("#run-settings")).to_be_visible(timeout=25000)
+        config = published_archive["config"]
+        expect(visitor_page.locator("#study-config-status")).to_contain_text(f"Loaded the settings for seed {config['seed']}.")
+        expect(visitor_page.locator("#status")).to_have_text("Ready")
+        expect(visitor_page.locator("#seed")).to_have_value(str(config["seed"]))
+        expect(visitor_page.locator("#episodes")).to_have_value(str(config["episodes"]))
+        expect(visitor_page.locator("#study-panel")).to_have_value("shift-development")
+        assert json.loads(visitor_page.locator("#study-config").input_value())["config"] == config
+        expect(visitor_page.locator("#start-config")).to_be_enabled()
+        visitor_page.goto(f"{url}/runs.html{public_search}")
         visitor_page.locator("#detail-factory").click()
         expect(visitor_page.locator("#runContext")).to_have_text(f"{saved_name} · Recorded replay")
         expect(visitor_page.locator("#results-link")).to_have_attribute("href", f"/runs.html{public_search}")

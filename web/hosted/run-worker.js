@@ -127,8 +127,8 @@ async function publicRuns(env, id) {
   const { archive_key: key, ...metadata } = record;
   const archive = await env.RUN_ARCHIVES.get(key);
   if (!archive) return errorResponse("The published run archive is unavailable.", 503);
-  const { schema_version, kind, provenance, config, summary, history, replay, factory } = await archive.json();
-  return json({ ...metadata, archive: { schema_version, kind, provenance, config, summary, history, replay, factory } });
+  const { schema_version, kind, provenance, config, study_panel, summary, history, replay, factory } = await archive.json();
+  return json({ ...metadata, archive: { schema_version, kind, provenance, config, study_panel, summary, history, replay, factory } });
 }
 
 async function updatePublication(request, env, owner, id) {
