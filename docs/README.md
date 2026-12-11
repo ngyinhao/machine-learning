@@ -38,7 +38,7 @@ The command generates `docs/report/Warehouse_RL_Lab_Report_Pandoc.docx`. Before 
 
 ## Hosted dashboard
 
-The dashboard opens in full-window **Factory Studio**. With no saved run selected, the homepage repeats the recorded V7 reference shift. Open the Studio panel for the phase selector, **Phase guide**, **Train**, and **View results**. Use **Train** to run the Python training engine in a browser worker. Each tab has its own active training run. When training finishes, use **Keep this result** to save the run by name.
+The dashboard opens in **Factory Display**. With no saved run selected, the homepage repeats the recorded V7 reference shift. Use the Factory Studio panel to select a phase or open **Live Sandbox** when available in V7. The top bar links to **Phase Guide**, **Train**, and **Saved Runs**. Use **Train** to run the Python training engine in a browser worker. Each tab has its own active training run. When training finishes, use **Keep this result** to save the run by name.
 
 **Saved Runs** shows the configuration, simulator fingerprint, learning curve, and captured policy evaluation. Open a new saved run in Studio to start a fresh evaluation using its frozen policy. Choose an evaluation scenario or a sampled fleet trial where available. Each live evaluation ends with its outcome on screen. Older saved runs open their recorded replay. After publication on [Warehouse RL Lab on ChatGPT Sites](https://warehouse-rl-lab.teamngnew-6178.chatgpt.site), sign in with the same ChatGPT account to open saved runs on another device. The Site indexes runs in D1 and keeps their full archives in R2. In-progress training lives in its original tab. **Saved configurations** are stored in the browser profile.
 

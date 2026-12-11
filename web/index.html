@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="Watch a reinforcement learning agent train on a simulated warehouse floor.">
   <title>Warehouse RL Lab</title>
+  <link rel="stylesheet" href="/site.css">
   <link rel="stylesheet" href="/styles.css">
   <script src="/episode-grid.js" defer></script>
   <script src="/warehouse-map.js" defer></script>
@@ -45,19 +46,26 @@
     <symbol id="icon-down" viewBox="0 0 24 24"><path d="M12 4v16m-6-6 6 6 6-6"/></symbol>
     <symbol id="icon-left" viewBox="0 0 24 24"><path d="M20 12H4m6-6-6 6 6 6"/></symbol>
   </svg>
-  <header class="masthead" id="episode-grid">
-    <div class="shell topbar">
-      <h1 class="brand"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span> Warehouse RL Lab</h1>
+  <header class="site-header" id="episode-grid">
+    <div class="shell site-topbar">
+      <h1 class="site-heading">
+        <a class="site-brand" href="/"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>Warehouse RL Lab</a>
+      </h1>
+      <nav class="workspace-nav" aria-label="Site navigation">
+        <a href="/">Factory Display</a>
+        <a href="/factory/">Phase Guide</a>
+        <a href="/train/" aria-current="page">Train</a>
+        <a href="/runs.html">Saved Runs</a>
+      </nav>
+    </div>
+  </header>
+  <div class="training-toolbar">
+    <div class="shell training-topbar">
       <div class="run-identity">
         <p id="run-summary">V0 · Navigation · Q-learning</p>
         <span id="status" class="status" role="status"><i data-icon="clock"></i><span data-label>Loading</span></span>
       </div>
       <div class="run-actions">
-        <nav class="workspace-nav" aria-label="Site navigation">
-          <a class="site-link" href="/">Factory Display</a>
-          <a class="site-link" href="/train/" aria-current="page">Train</a>
-          <a class="site-link" href="/runs.html">Saved Runs</a>
-        </nav>
         <button id="configure" type="button" aria-haspopup="dialog"><i data-icon="sliders"></i>Configure</button>
         <button class="primary" id="start" type="submit" form="setup" disabled><i data-icon="play"></i><span data-label>Start training</span></button>
         <button class="primary" id="pause" type="button" hidden disabled><i data-icon="pause"></i><span data-label>Pause training</span></button>
@@ -65,7 +73,7 @@
       </div>
     </div>
     <p id="error" class="shell error" role="alert" hidden><i data-icon="alert"></i><span data-label></span></p>
-  </header>
+  </div>
   <dialog id="run-settings" class="run-settings" aria-labelledby="run-heading">
       <div class="panel-heading dialog-heading">
         <h2 id="run-heading" tabindex="-1" autofocus>Run configuration</h2>

@@ -22,7 +22,8 @@ def main():
     output = SITE_ROOT / "dist"
     output.mkdir(parents=True, exist_ok=True)
     for filename in (
-        "styles.css", "dashboard.js", "episode-grid.js", "warehouse-map.js", "training-metrics.js", "runs.css", "runs.js",
+        "site.css", "styles.css", "dashboard.js", "episode-grid.js", "warehouse-map.js", "training-metrics.js",
+        "runs.css", "runs.js",
     ):
         copyfile(PROJECT_ROOT / "web" / filename, output / filename)
     for filename in SIMULATOR_FILES:

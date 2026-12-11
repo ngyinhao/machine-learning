@@ -63,6 +63,7 @@ const theme=getComputedStyle(document.documentElement);
 const colors=["--amr-first","--amr-second"].map(property=>theme.getPropertyValue(property).trim());
 const materials={
   backdrop:theme.getPropertyValue("--studio-backdrop").trim(),
+  guideBackdrop:theme.getPropertyValue("--surface").trim(),
   concrete:["#E3DFD7","#E8E5DE"],
   rackSteel:"#51656F",
   rackBeam:"#B97649",
@@ -76,7 +77,7 @@ const materials={
   supportVehicle:"#7C898D",
 };
 try {
-  renderer=createFactoryRenderer(canvas,immersive?materials.backdrop:"#fff");
+  renderer=createFactoryRenderer(canvas,immersive?materials.backdrop:materials.guideBackdrop);
 } catch(error) {
   console.error("Could not start the warehouse renderer",error);
 }
