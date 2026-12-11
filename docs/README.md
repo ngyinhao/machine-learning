@@ -81,7 +81,7 @@ Push feature branches and open pull requests to `main`. GitHub Actions runs the 
 Publish to the existing Warehouse RL Lab Site whenever a task changes the hosted dashboard. A verified local worktree can be deployed before its branch is committed, pushed, or merged on GitHub.
 
 1. Run both dashboard smoke checks from the task worktree. Use the Worker and migrations the hosted smoke check builds in `sites/warehouse-rl-lab/worker-dist`.
-2. Update the existing Site's separate source repository with the verified Worker and migrations under `dist`. Keep the existing Site ID, remove the static hosting setting, and bind D1 as `RUNS_DB` and R2 as `RUN_ARCHIVES` in the hosting manifest. Commit and push the Site source so ChatGPT Sites can deploy the exact build. Save and deploy that version with the existing access settings.
+2. Update the existing Site's separate source repository with the verified Worker under `dist` and the migrations under both `drizzle` and `dist/drizzle`. The Sites packaging helper copies root `drizzle` into `dist/.openai/drizzle`, where the publisher finds new migrations. Check that the release archive includes any new SQL files there. Keep the existing Site ID, remove the static hosting setting, and bind D1 as `RUNS_DB` and R2 as `RUN_ARCHIVES` in the hosting manifest. Commit and push the Site source so ChatGPT Sites can deploy the exact build. Save and deploy that version with the existing access settings.
 3. Verify the deployment and reopen two saved sample runs from a separate signed-in browser profile. Record the task branch and base commit, whether the build includes uncommitted changes, the Site source commit, the live version, and the URL.
 
 ## Watch a training run
