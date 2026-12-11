@@ -274,8 +274,8 @@ function renderDetail(record) {
     item.append(title, metric);
     return item;
   }));
-  const factory = byId("detail-factory");
-  factory.href = `/?run=${encodeURIComponent(record.id)}`;
+  byId("detail-reproduce").href = `/train/?reproduce=${encodeURIComponent(record.id)}`;
+  byId("detail-factory").href = `/?run=${encodeURIComponent(record.id)}`;
 }
 
 let requestedRun;

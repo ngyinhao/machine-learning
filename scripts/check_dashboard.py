@@ -437,6 +437,23 @@ def check_saved_run_library(browser, url, records, hosted, maximum_episodes):
         saved_name, _, saved_href = records[0]
         saved_id = saved_href.split("=")[1]
         saved_url = f"{url}/api/runs/{saved_id}"
+        archive = context.request.get(saved_url).json()["archive"]
+        page.get_by_role("row").filter(has_text=saved_name).get_by_role("button", name="Review").click()
+        page.get_by_role("link", name="Reproduce study run").click()
+        expect(page.locator("#run-settings")).to_be_visible(timeout=25000)
+        expect(page.locator("#study-config-status")).to_contain_text(f"Loaded the settings for seed {archive['config']['seed']}.")
+        expect(page.locator("#status")).to_have_text("Ready")
+        expect(page.locator("#study-panel")).to_have_value("shift-development")
+        page.locator("#start-config").click()
+        expect(page.locator("#status")).to_have_text("Complete", timeout=25000)
+        open_details(page, "#study-evaluation")
+        page.locator("#evaluate-study").click()
+        with page.expect_download() as download:
+            page.locator("#export-study").click()
+        reproduced = json.loads(Path(download.value.path()).read_text(encoding="utf-8"))
+        assert reproduced["config"] == archive["config"]
+        assert reproduced["evaluation"]["panel"] == archive["study_panel"] == "shift-development"
+        page.goto(f"{url}/runs.html")
         if hosted:
             response = context.request.get(f"{url}/api/runs", headers={"X-Preview-Identity": "anonymous"})
             assert response.status == 401
@@ -459,6 +476,8 @@ def check_saved_run_library(browser, url, records, hosted, maximum_episodes):
         expect(page.get_by_role("row").filter(has_text=saved_name)).to_have_count(0)
         expect(sort).to_have_value("newest")
         assert context.request.get(saved_url).status == 404
+        page.goto(f"{url}/train/?reproduce={saved_id}")
+        expect(page.locator("#study-config-status")).to_contain_text("Could not load the saved run.", timeout=25000)
         assert len(context.request.get(f"{url}/api/runs").json()["runs"]) == len(records) - 1
     finally:
         context.close()
@@ -1168,6 +1187,10 @@ def check_browser(url, channel, hosted=False):
                 page.locator("#start").click()
                 expect(page.locator("#status")).to_have_text("Complete", timeout=25000)
                 choose_setting(page, "fleet-policy-mode", "sampled")
+                open_details(page, "#study-evaluation")
+                page.locator("#study-panel").select_option("shift-development")
+                page.locator("#evaluate-study").click()
+                expect(page.locator("#export-study")).to_be_visible(timeout=25000)
                 first_name = "PPO shift sample"
                 first_href = save_training_run(page, first_name)
                 expect(page.locator("#run-save-status")).to_contain_text(first_name)
@@ -1239,7 +1262,7 @@ def main():
     options = parser.parse_args()
     check = check_hosted if options.hosted else check_local
     check(options.channel)
-    print("Dashboard smoke passed for V0–V7, configuration presets, and fresh evaluations of three saved policies.")
+    print("Dashboard smoke passed for V0–V7, configuration presets, saved policies, and saved-run reproduction.")
 
 
 if __name__ == "__main__":

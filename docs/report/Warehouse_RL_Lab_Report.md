@@ -542,7 +542,7 @@ The representative V3 pair uses case index 6 and evaluation seed 958920. The com
 
 ## Appendix D — Dashboard reproduction and interpretation
 
-1. Open **Configure → Reproduce a study run**. Paste the appropriate per-seed JSON and load the study settings. For V0 and V1 use the effective seed-7103 or seed-7203 `config_json` from the respective fit CSV.
+1. Open **Configure → Reproduce a study run**. Paste the appropriate per-seed JSON and load the study settings. For V0 and V1 use the effective seed-7103 or seed-7203 `config_json` from the respective fit CSV. Dashboard builds with **Reproduce study run** in **Saved Runs** can also load the training settings and any saved study panel from a compatible run archive.
 2. Train from scratch, then open **Study evaluation** and choose the panel named in Appendix A or the imported JSON. Use **Evaluate frozen policy**. Preserve the evaluation CSV beside the fit record.
 3. Compare seed, simulator fingerprint, reward coefficients, usable checkpoint, and case fields before comparing scores. For V3–V6 use the Pyodide reproduction files for the browser runtime. For the V3 pair the matched PPO settings are in the locked run CSV. For V7 seed 8443 the replication reproduction file is `bmds2114-v7-checkpoints-20261208-reproduce-replication-seed-8443.json`.
 4. Open the frozen case in replay or in Factory Studio when a runnable saved policy is available. Inspect the charger, service milestones, and movement decisions. The homepage reference animation is an illustration. A saved representative and the full trial panel serve different purposes.
