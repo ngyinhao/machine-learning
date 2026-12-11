@@ -359,24 +359,30 @@
         </details>
         <details id="study-evaluation" class="trace-details" hidden>
           <summary>Study evaluation</summary>
-          <label for="study-panel">Test cases</label>
-          <select id="study-panel">
-            <option value="replication">Replication confirmation</option>
-            <option value="initial">Initial confirmation</option>
-            <option value="development">Development</option>
-            <option value="charging-development" hidden>V2 · Varied-charge development</option>
-            <option value="shift-development" hidden>V7 · Shifted development schedules</option>
-            <option value="charging-validation" hidden>V2 · Varied-charge validation</option>
-            <option value="operations-development" hidden>V3–V6 · Operations development</option>
-            <option value="operations-confirmation" hidden>V3–V6 · Reserved operations confirmation</option>
-            <option value="operations-replication" hidden>V3–V6 · Reserved operations replication</option>
-            <option value="traffic-validation" hidden>V5 · Reserved traffic validation</option>
-            <option value="layout-validation" hidden>V4 · Reserved layout validation</option>
-            <option value="offset-transfer" hidden>V4 · Two-floor offset transfer</option>
-          </select>
-          <button id="evaluate-study" type="button">Evaluate frozen policy</button>
-          <button id="export-study" type="button" hidden>Download study results</button>
-          <p id="study-status" class="hint" role="status"></p>
+          <div class="study-controls">
+            <div class="study-field">
+              <label for="study-panel">Test cases</label>
+              <select id="study-panel">
+                <option value="replication">Replication confirmation</option>
+                <option value="initial">Initial confirmation</option>
+                <option value="development">Development</option>
+                <option value="charging-development" hidden>V2 · Varied-charge development</option>
+                <option value="shift-development" hidden>V7 · Shifted development schedules</option>
+                <option value="charging-validation" hidden>V2 · Varied-charge validation</option>
+                <option value="operations-development" hidden>V3–V6 · Operations development</option>
+                <option value="operations-confirmation" hidden>V3–V6 · Reserved operations confirmation</option>
+                <option value="operations-replication" hidden>V3–V6 · Reserved operations replication</option>
+                <option value="traffic-validation" hidden>V5 · Reserved traffic validation</option>
+                <option value="layout-validation" hidden>V4 · Reserved layout validation</option>
+                <option value="offset-transfer" hidden>V4 · Two-floor offset transfer</option>
+              </select>
+            </div>
+            <div class="study-actions">
+              <button id="evaluate-study" class="primary" type="button">Evaluate frozen policy</button>
+              <button id="export-study" type="button" hidden>Download study results</button>
+            </div>
+            <p id="study-status" class="hint" role="status"></p>
+          </div>
         </details>
         <section id="tuning-comparison" aria-labelledby="tuning-heading" hidden>
           <h3 id="tuning-heading">Tuning comparison</h3>
