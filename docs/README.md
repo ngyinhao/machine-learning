@@ -42,7 +42,7 @@ The dashboard opens in full-window **Factory Studio**. With no saved run selecte
 
 **Saved Runs** shows the configuration, simulator fingerprint, learning curve, and captured policy evaluation. Open a new saved run in Studio to start a fresh evaluation using its frozen policy. Choose an evaluation scenario or a sampled fleet trial where available. Each live evaluation ends with its outcome on screen. Older saved runs open their recorded replay. After publication on [Warehouse RL Lab on ChatGPT Sites](https://warehouse-rl-lab.teamngnew-6178.chatgpt.site), sign in with the same ChatGPT account to open saved runs on another device. The Site indexes runs in D1 and keeps their full archives in R2. In-progress training lives in its original tab. **Saved configurations** are stored in the browser profile.
 
-On the hosted dashboard, use **Publish run** when reviewing one of your saved runs, or **Publish all my runs** to publish your current library. Visitors can browse **Public runs** or open a run's direct public link to see the results and recorded replay. Run notes and learned checkpoints stay in the owner's archive. New saves are private. Use **Unpublish run** to remove a run from the public library and revoke its current link.
+On the hosted dashboard, use **Publish run** when reviewing one of your saved runs, or **Publish all my runs** to publish your current library. Visitors can browse **Public runs** or open a run's direct public link to see the results and recorded replay. **Train with these settings** opens a new training configuration for review, including the study panel if the run saved one. Run notes and learned checkpoints stay in the owner's archive. New saves are private. Use **Unpublish run** to remove a run from the public library and revoke its current link.
 
 Run `python scripts/build_hosted_dashboard.py` to build the Worker and database migrations into `sites/warehouse-rl-lab/worker-dist`. The hosted URL serves the published version until a new version is deployed.
 
@@ -113,7 +113,9 @@ All six learners are available in V0–V7. Every new run starts with a fresh pol
 
 For scripted runs, pass `reward_weights` with any of `delivery_reward`, `time_cost`, `energy_cost`, `blocked_cost`, or `failure_cost` set to a number from 0 to 1,000. The optional `pickup_reward` (V1–V7) and `packing_reward` (V3–V7) credit each completed event once per order and default to zero. These fields are also available under **Configure → Reward weights**.
 
-To reproduce one local study fit, paste its `config_json` value from the runs CSV into **Configure → Reproduce a study run**, load it, and start training. Open **Study evaluation** when training ends and select the case panel specified by the manifest. An initial confirmation run uses **Initial confirmation** and a manifest with `replication: true` uses **Replication confirmation**. Check the matched per-case results with **Download study results**, then repeat for the other seeds.
+To retrain a saved run, open it in **Saved Runs** and choose **Reproduce study run**. Review the imported settings in **Configure**, then click **Start training**. If you evaluated a study panel before saving the run, the import also selects that panel. Compatible settings from older simulator versions load with a warning that results may differ.
+
+To reproduce a study fit from a runs CSV, paste its `config_json` value into **Configure → Reproduce a study run**, load it, and start training. Open **Study evaluation** when training ends and confirm the case panel specified by the manifest. An initial confirmation run uses **Initial confirmation** and a manifest with `replication: true` uses **Replication confirmation**. Check the matched per-case results with **Download study results**, then repeat for the other seeds.
 
 The local dashboard keeps one active training run in server memory. Download the CSV before replacing that run or shutting down the server.
 
