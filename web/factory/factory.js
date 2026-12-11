@@ -113,29 +113,46 @@ function displayUrl(path){
   const selection=new URLSearchParams(savedRun?runSelection:{phase:state.phase,scenario:state.scenario});
   return `${path}?${selection}`;
 }
+async function loadRunGroup(path,parameter,title,unavailableStatus){
+  const response=await fetch(path);
+  if(response.status===unavailableStatus)return null;
+  const payload=await response.json();
+  if(!response.ok)throw new Error(payload.error);
+  const group=node("optgroup");
+  group.label=title;
+  for(const run of payload.runs){
+    if(!immersive||run.environment===phases[state.phase]){
+      const selection=new URLSearchParams({[parameter]:run.id});
+      group.append(new Option(run.name,selection.toString()));
+    }
+  }
+  return group;
+}
 async function loadRunOptions(){
   const select=$("replay-run");
   if(sandboxMode)select.options[0].textContent="Deterministic dispatch";
   const base=immersive?`/?phase=${state.phase}`:"/factory/";
-  if(savedRun&&publicId)select.add(new Option(savedRun.name,"published",true,true));
   select.addEventListener("change",()=>{
-    if(select.value==="published")return;
-    const target=select.value?`/?run=${encodeURIComponent(select.value)}`:base;
+    const target=select.value?`/?${select.value}`:base;
     location.assign(sandboxMode?`${target}&sandbox=1`:target);
   });
-  try{
-    const response=await fetch("/api/runs");
-    if(response.status===401)return;
-    const payload=await response.json();
-    if(!response.ok)throw new Error(payload.error);
-    for(const run of payload.runs){
-      if(!immersive||run.environment===phases[state.phase])select.add(new Option(run.name,run.id));
+  const libraries=[loadRunGroup("/api/runs","run","My runs",401)];
+  if(!sandboxMode)libraries.push(loadRunGroup("/api/public-runs","public","Public runs",404));
+  for(const result of await Promise.allSettled(libraries)){
+    if(result.status==="rejected"){
+      const status=$("replay-library-status");
+      status.hidden=false;
+      status.textContent=result.reason.message||"Saved runs are temporarily unavailable.";
+    }else if(result.value?.childElementCount){
+      select.add(result.value);
     }
-    if(!publicId)select.value=savedRun?runId:"";
-  }catch(error){
-    const status=$("replay-library-status");
-    status.hidden=false;
-    status.textContent=error.message||"Saved runs are temporarily unavailable.";
+  }
+  if(savedRun){
+    const selected=new URLSearchParams(runSelection).toString();
+    if(!Array.from(select.options).some(option=>option.value===selected)){
+      select.add(new Option(savedRun.name,selected));
+    }
+    select.value=selected;
   }
 }
 

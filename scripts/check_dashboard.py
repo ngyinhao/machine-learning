@@ -388,6 +388,15 @@ def check_public_runs(browser, page, url, saved_name, saved_url, saved_count):
         visitor_page.locator("#detail-factory").click()
         expect(visitor_page.locator("#runContext")).to_have_text(f"{saved_name} · Recorded replay")
         expect(visitor_page.locator("#results-link")).to_have_attribute("href", f"/runs.html{public_search}")
+        phase = visitor_page.locator("#phase").input_value()
+        visitor_page.goto(f"{url}/?phase={phase}")
+        visitor_page.locator("#runPanel summary").first.click()
+        replay_picker = visitor_page.locator("#replay-run")
+        expect(replay_picker.locator('optgroup[label="Public runs"] option')).to_have_text([saved_name])
+        replay_picker.select_option(label=saved_name)
+        expect(visitor_page).to_have_url(f"{url}/{public_search}")
+        expect(visitor_page.locator("#runContext")).to_have_text(f"{saved_name} · Recorded replay")
+        expect(replay_picker.locator("option:checked")).to_have_text(saved_name)
     finally:
         visitor.close()
 
