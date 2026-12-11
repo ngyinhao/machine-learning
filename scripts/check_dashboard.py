@@ -453,6 +453,14 @@ def check_saved_run_library(browser, url, records, hosted, maximum_episodes):
         reproduced = json.loads(Path(download.value.path()).read_text(encoding="utf-8"))
         assert reproduced["config"] == archive["config"]
         assert reproduced["evaluation"]["panel"] == archive["study_panel"] == "shift-development"
+        older_archive = {**archive, "provenance": {"simulator_sha256": "previous-version"}}
+        page.route(saved_url, lambda route: route.fulfill(json={"archive": older_archive}))
+        page.goto(f"{url}/train/?reproduce={saved_id}")
+        expect(page.locator("#study-config-status")).to_contain_text("Training results may differ.", timeout=25000)
+        expect(page.locator("#seed")).to_have_value(str(archive["config"]["seed"]))
+        expect(page.locator("#episodes")).to_have_value(str(archive["config"]["episodes"]))
+        expect(page.locator("#start-config")).to_be_enabled()
+        page.unroute(saved_url)
         page.goto(f"{url}/runs.html")
         if hosted:
             response = context.request.get(f"{url}/api/runs", headers={"X-Preview-Identity": "anonymous"})

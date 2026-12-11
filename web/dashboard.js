@@ -1394,7 +1394,7 @@ function collectTrainingSettings() {
   return config;
 }
 
-async function loadStudySettings(json) {
+async function loadStudySettings(json, { fromSavedRun = false } = {}) {
   const feedback = byId("study-config-status");
   try {
     const input = JSON.parse(json);
@@ -1524,11 +1524,13 @@ async function loadStudySettings(json) {
     if (["layout-validation", "offset-transfer"].includes(studyPanel) && !hasLayouts(config.environment)) {
       throw new Error("The reserved layout validation cases are available in V4.");
     }
+    let simulatorChanged = false;
     if (input.provenance?.simulator_sha256 !== undefined) {
       const response = await fetch("/provenance.json");
       if (!response.ok) throw new Error("Could not verify the simulator version.");
       const current = await response.json();
-      if (input.provenance.simulator_sha256 !== current.simulator_sha256) {
+      simulatorChanged = input.provenance.simulator_sha256 !== current.simulator_sha256;
+      if (simulatorChanged && !fromSavedRun) {
         throw new Error("These settings were recorded with a different simulator version.");
       }
       if (pending || status === "Training") throw new Error("Finish the current training action and try again.");
@@ -1578,7 +1580,9 @@ async function loadStudySettings(json) {
     loadNumbers(hyperparameterFields, importedParameters);
     if (!byId("episodes").validity.valid || !byId("seed").validity.valid) throw new Error("Check the episode count and seed.");
     if (studyPanel !== undefined) panel.value = studyPanel;
-    feedback.textContent = `Loaded the settings for seed ${config.seed}. Start training to reproduce this policy.`;
+    feedback.textContent = `Loaded the settings for seed ${config.seed}. ${simulatorChanged
+      ? "This simulator version differs from the saved run. Training results may differ."
+      : "Start training to reproduce this policy."}`;
     refreshRunSummary();
   } catch (error) {
     feedback.textContent = `Could not load study settings. ${error.message}`;
@@ -1597,7 +1601,7 @@ async function loadSavedStudyRun(savedId) {
       provenance: archive.provenance,
       evaluation: archive.study_panel ? { panel: archive.study_panel } : undefined,
     }, null, 2);
-    await loadStudySettings(configInput.value);
+    await loadStudySettings(configInput.value, { fromSavedRun: true });
   } catch (error) {
     byId("study-config-status").textContent = `Could not load the saved run. ${error.message}`;
   }
