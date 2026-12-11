@@ -31,6 +31,8 @@ ASSETS = {
 
 
 class RunLibrary:
+    retired_learners = ("actor_critic", "reinforce")
+
     def __init__(self, database):
         self.database = sqlite3.connect(database, check_same_thread=False)
         self.database.execute(
@@ -49,6 +51,8 @@ class RunLibrary:
             raise ValueError("Name the saved run using 1 to 80 characters.")
         if not isinstance(config, dict) or not isinstance(summary, dict) or not isinstance(history, list):
             raise ValueError("The run archive is missing its configuration or results.")
+        if config.get("algorithm") in self.retired_learners:
+            raise ValueError("This run uses an unavailable learner.")
         identifier = archive.get("run_id")
         if not isinstance(identifier, str) or not re.fullmatch("[a-f0-9]{32}", identifier):
             raise ValueError("The run archive is missing its training run ID.")
@@ -71,15 +75,19 @@ class RunLibrary:
         return self.metadata(self.get(identifier))
 
     def list(self):
-        return [self.metadata(json.loads(record)) for (record,) in self.database.execute(
+        records = (json.loads(record) for (record,) in self.database.execute(
             "SELECT record FROM runs ORDER BY saved_at DESC"
-        )]
+        ))
+        return [self.metadata(record) for record in records if record.get("algorithm") not in self.retired_learners]
 
     def get(self, identifier):
         row = self.database.execute("SELECT record FROM runs WHERE id = ?", (identifier,)).fetchone()
         if row is None:
             raise LookupError("Saved run not found.")
-        return json.loads(row[0])
+        record = json.loads(row[0])
+        if record.get("algorithm") in self.retired_learners:
+            raise LookupError("Saved run not found.")
+        return record
 
     def delete(self, identifier):
         with self.database:

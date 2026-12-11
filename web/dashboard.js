@@ -1237,12 +1237,14 @@ function refreshPresets(selected = "") {
   const options = [];
   try {
     const prefix = presetStoragePrefix();
+    const availableAlgorithms = new Set(Array.from(byId("algorithm").options, (option) => option.value));
     for (let index = 0; index < localStorage.length; index++) {
       const key = localStorage.key(index);
       if (!key?.startsWith(prefix)) continue;
       try {
         const { name, values } = JSON.parse(localStorage.getItem(key));
         if (typeof name === "string" && values && typeof values === "object") {
+          if (Object.hasOwn(values, "algorithm") && !availableAlgorithms.has(values.algorithm)) continue;
           if (Object.hasOwn(values, "warm-start")) {
             delete values["warm-start"];
             localStorage.setItem(key, JSON.stringify({ name, values }));

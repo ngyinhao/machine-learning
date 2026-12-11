@@ -12,7 +12,7 @@ from playwright.sync_api import expect, sync_playwright
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-ALGORITHMS = ["q_learning", "sarsa", "dqn", "reinforce", "actor_critic", "ppo"]
+ALGORITHMS = ["q_learning", "sarsa", "dqn", "ppo"]
 
 
 def open_details(page, selector):
@@ -289,6 +289,10 @@ def check_config_presets(page, url):
     name.press("Enter")
     expect(preset_status).to_have_text("Saved “Baseline” in this browser.")
 
+    page.evaluate("""() => localStorage.setItem(
+        "warehouse-rl-lab:presets:v1:navigation:legacy",
+        JSON.stringify({name: "Legacy configuration", values: {algorithm: "reinforce"}})
+    )""")
     page.reload()
     expect(page.locator("#status")).to_have_text("Ready", timeout=25000)
     open_presets()
@@ -350,7 +354,7 @@ def check_hosted_archive_limit(context, url, archive, maximum_episodes):
     assert response.status == 400, response.text()
 
 
-def check_public_runs(browser, page, url, saved_name, saved_url, saved_count):
+def check_public_runs(browser, page, url, saved_name, saved_url, phase_order):
     owner = page.context.request
     other = {"X-Preview-Identity": "other-owner"}
     anonymous = {"X-Preview-Identity": "anonymous"}
@@ -417,10 +421,14 @@ def check_public_runs(browser, page, url, saved_name, saved_url, saved_count):
     assert owner.get(public_url, headers=anonymous).status == 404
     page.once("dialog", lambda dialog: dialog.accept())
     page.get_by_role("button", name="Publish all my runs").click()
-    expect(page.locator("#library-status")).to_have_text(f"Published {saved_count} runs.")
+    expect(page.locator("#library-status")).to_have_text(f"Published {len(phase_order)} runs.")
     public_run_ids = {run["id"] for run in owner.get(public_library_url, headers=anonymous).json()["runs"]}
-    assert len(public_run_ids) == saved_count and public_id not in public_run_ids
+    assert len(public_run_ids) == len(phase_order) and public_id not in public_run_ids
     assert owner.get(f"{url}/api/runs", headers=other).json()["runs"][0]["public_id"] is None
+    library_view = page.locator("#library-view")
+    library_view.select_option("public")
+    expect(page.locator("#run-rows tr td:first-child")).to_have_text(phase_order)
+    library_view.select_option("personal")
 
 
 def check_saved_run_library(browser, url, records, hosted, maximum_episodes):
@@ -447,14 +455,15 @@ def check_saved_run_library(browser, url, records, hosted, maximum_episodes):
         page.get_by_role("link", name="View results", exact=True).click()
         expect(page.locator("#library-status")).to_have_text(f"{len(records)} saved runs.")
         newer_phase, first_navigation, latest_navigation = (record[0] for record in records)
+        phase_order = [first_navigation, latest_navigation, newer_phase]
         sort = page.get_by_label("Sort by")
         names = page.locator("#run-rows tr td:first-child")
         expect(sort).to_have_value("phase")
-        expect(names).to_have_text([latest_navigation, first_navigation, newer_phase])
+        expect(names).to_have_text(phase_order)
         sort.select_option("newest")
         expect(names).to_have_text([newer_phase, latest_navigation, first_navigation])
         sort.select_option("phase")
-        expect(names).to_have_text([latest_navigation, first_navigation, newer_phase])
+        expect(names).to_have_text(phase_order)
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
         for name, phase, href in records:
             page.get_by_role("row").filter(has_text=name).get_by_role("button", name="Review").click()
@@ -546,7 +555,7 @@ def check_saved_run_library(browser, url, records, hosted, maximum_episodes):
             ).json() == {"runs": []}
             assert context.request.delete(saved_url, headers={"X-Preview-Identity": "anonymous"}).status == 401
             assert context.request.delete(saved_url, headers={"X-Preview-Identity": "other-owner"}).status == 404
-            check_public_runs(browser, page, url, saved_name, saved_url, len(records))
+            check_public_runs(browser, page, url, saved_name, saved_url, phase_order)
             check_hosted_archive_limit(context, url, context.request.get(saved_url).json()["archive"], maximum_episodes)
         sort.select_option("newest")
         page.get_by_role("row").filter(has_text=saved_name).get_by_role("button", name="Review").click()
@@ -1038,11 +1047,11 @@ def check_continuous_fulfillment(page):
 def check_single_robot_algorithms(page):
     algorithm = page.locator("#algorithm")
     for phase, method in (
-        ("stocked_racks", "reinforce"),
+        ("stocked_racks", "ppo"),
         ("charging_dock", "dqn"),
         ("pack_and_stage", "sarsa"),
         ("multiple_layouts", "q_learning"),
-        ("shared_aisles", "actor_critic"),
+        ("shared_aisles", "sarsa"),
     ):
         choose_setting(page, "environment", phase)
         expect(algorithm).to_be_enabled()
@@ -1063,7 +1072,7 @@ def check_single_robot_algorithms(page):
         if phase == "multiple_layouts":
             assert {record["layout"] for record in records} == {"original", "parallel"}
     choose_setting(page, "environment", "stocked_racks")
-    expect(algorithm).to_have_value("reinforce")
+    expect(algorithm).to_have_value("ppo")
     choose_setting(page, "environment", "navigation")
     expect(algorithm).to_have_value("q_learning")
 
@@ -1258,7 +1267,7 @@ def check_browser(url, channel, hosted=False):
                 choose_setting(page, "algorithm", "q_learning")
                 page.locator("#start").click()
                 expect(page.locator("#status")).to_have_text("Complete", timeout=25000)
-                second_name = "Q-learning navigation sample"
+                second_name = "alpha Q-learning navigation sample"
                 second_href = save_training_run(page, second_name)
                 choose_setting(page, "algorithm", "dqn")
                 page.locator("#start").click()
