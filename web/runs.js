@@ -24,11 +24,25 @@ const learnerName = (algorithm) => ({
 })[algorithm] ?? algorithm;
 const number = (value, digits = 1) => Number(value).toLocaleString("en-US", { maximumFractionDigits: digits });
 
-async function request(path, method = "GET") {
-  const response = await fetch(path, { method });
-  const data = await response.json();
-  if (!response.ok) throw new Error(data.error || "The saved-run request failed.");
+async function request(path, method = "GET", body) {
+  const options = { method };
+  if (body) {
+    options.headers = { "Content-Type": "application/json" };
+    options.body = JSON.stringify(body);
+  }
+  const response = await fetch(path, options);
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw Object.assign(new Error(data.error || "The saved-run request failed."), { status: response.status });
   return data;
+}
+
+async function availableRuns(path, optionalStatus) {
+  try {
+    return (await request(path)).runs;
+  } catch (error) {
+    if (error.status !== optionalStatus) throw error;
+    return null;
+  }
 }
 
 function savedAt(value) {
@@ -46,16 +60,30 @@ function outcomeLabel(outcome) {
 }
 
 const runSort = byId("run-sort");
-let libraryRuns = [];
+const libraryView = byId("library-view");
+const publishAll = byId("publish-all");
+const publishRun = byId("publish-run");
+const deleteRun = byId("delete-run");
+const libraryStatus = byId("library-status");
+const initialSelection = new URLSearchParams(location.search);
+let myRuns;
+let publicRuns;
+let publicationPending = false;
 
 function renderRows() {
+  const showingPublic = libraryView.value === "public";
+  const libraryRuns = (showingPublic ? publicRuns : myRuns) ?? [];
+  byId("run-list-heading").textContent = showingPublic ? "Public runs" : "Run library";
+  publishAll.hidden = !publicRuns || showingPublic || !myRuns?.some((run) => !run.public_id);
+  publishAll.disabled = publicationPending;
   const rows = byId("run-rows");
   rows.closest(".run-table-wrap").nextElementSibling?.remove();
   if (!libraryRuns.length) {
     rows.replaceChildren();
     const empty = document.createElement("p");
     empty.className = "empty-library";
-    empty.textContent = "No completed runs have been saved yet. Finish a training run, then use Keep this result.";
+    empty.textContent = showingPublic ? "No runs have been published yet."
+      : "No completed runs have been saved yet. Finish a training run, then use Keep this result.";
     rows.closest(".run-table-wrap").after(empty);
     return;
   }
@@ -80,7 +108,7 @@ function renderRows() {
     const button = document.createElement("button");
     button.type = "button";
     button.textContent = "Review";
-    button.addEventListener("click", () => openRun(run.id));
+    button.addEventListener("click", () => openRun(run.id, showingPublic));
     action.append(button);
     row.append(action);
     return row;
@@ -88,12 +116,31 @@ function renderRows() {
 }
 
 runSort.addEventListener("change", renderRows);
+libraryView.addEventListener("change", () => {
+  clearDetail();
+  renderRows();
+  showRunCount();
+});
 
 async function loadRuns() {
-  const { runs } = await request("/api/runs");
-  libraryRuns = runs;
+  [myRuns, publicRuns] = await Promise.all([
+    availableRuns("/api/runs", 401),
+    availableRuns("/api/public-runs", 404),
+  ]);
+  libraryView.closest("label").hidden = !publicRuns || !myRuns;
+  byId("library-sign-in").hidden = !publicRuns || !!myRuns;
+}
+
+function showRunCount() {
+  const showingPublic = libraryView.value === "public";
+  const count = (showingPublic ? publicRuns : myRuns)?.length ?? 0;
+  const kind = showingPublic ? "public" : "saved";
+  libraryStatus.textContent = `${count} ${kind} ${count === 1 ? "run" : "runs"}.`;
+}
+
+async function refreshRuns() {
+  await loadRuns();
   renderRows();
-  return runs;
 }
 
 function detailMetric(label, value) {
@@ -231,7 +278,7 @@ function renderEvaluation(replay) {
   }));
 }
 
-function renderDetail(record) {
+function renderDetail(record, isPublic) {
   const { archive } = record;
   const { config, summary, history } = archive;
   byId("run-detail").hidden = false;
@@ -275,59 +322,115 @@ function renderDetail(record) {
     return item;
   }));
   const factory = byId("detail-factory");
-  factory.href = `/?run=${encodeURIComponent(record.id)}`;
+  factory.href = `/?${isPublic ? "public" : "run"}=${encodeURIComponent(record.id)}`;
+  renderDetailActions(record, isPublic);
+}
+
+function renderDetailActions(record, isPublic) {
+  const publicLink = byId("detail-public-link");
+  publicLink.hidden = isPublic || !record.public_id;
+  if (record.public_id) publicLink.href = `?public=${encodeURIComponent(record.public_id)}`;
+  publishRun.hidden = isPublic || !publicRuns;
+  publishRun.disabled = publicationPending;
+  publishRun.textContent = record.public_id ? "Unpublish run" : "Publish run";
+  deleteRun.hidden = isPublic;
+  deleteRun.disabled = publicationPending;
 }
 
 let requestedRun;
 let currentRun;
-async function openRun(id) {
-  requestedRun = id;
-  byId("delete-run").disabled = true;
-  byId("library-status").textContent = "Loading saved run…";
+function clearDetail() {
+  currentRun = requestedRun = undefined;
+  byId("run-detail").hidden = true;
+  history.replaceState(null, "", location.pathname);
+}
+
+async function openRun(id, isPublic = false) {
+  const selection = { id, isPublic };
+  requestedRun = selection;
+  publishRun.disabled = deleteRun.disabled = true;
+  libraryStatus.textContent = "Loading saved run…";
   try {
-    const run = await request(`/api/runs/${encodeURIComponent(id)}`);
-    if (requestedRun !== id) return;
-    renderDetail(run);
-    currentRun = run;
-    byId("delete-run").disabled = false;
-    history.replaceState(null, "", `?run=${encodeURIComponent(id)}`);
-    byId("library-status").textContent = `Showing “${run.name}”.`;
+    const run = await request(`/api/${isPublic ? "public-runs" : "runs"}/${encodeURIComponent(id)}`);
+    if (requestedRun !== selection) return;
+    renderDetail(run, isPublic);
+    currentRun = { record: run, isPublic };
+    history.replaceState(null, "", `?${isPublic ? "public" : "run"}=${encodeURIComponent(id)}`);
+    libraryStatus.textContent = `Showing “${run.name}”.`;
     byId("run-detail").scrollIntoView({ block: "start", behavior: "smooth" });
   } catch (error) {
-    if (requestedRun !== id) return;
-    byId("library-status").textContent = `Could not load the saved run. ${error.message}`;
+    if (requestedRun !== selection) return;
+    clearDetail();
+    libraryStatus.textContent = `Could not load the saved run. ${error.message}`;
   }
 }
 
-byId("delete-run").addEventListener("click", async () => {
-  const run = currentRun;
-  if (!run || !window.confirm(`Permanently delete “${run.name}” and its saved policy and replay?`)) return;
-  byId("delete-run").disabled = true;
+deleteRun.addEventListener("click", async () => {
+  const run = currentRun?.record;
+  if (!run || currentRun.isPublic || !window.confirm(`Permanently delete “${run.name}” and its saved policy and replay?`)) return;
+  const selection = requestedRun;
+  deleteRun.disabled = true;
   try {
     await request(`/api/runs/${encodeURIComponent(run.id)}`, "DELETE");
-    if (requestedRun === run.id) {
-      currentRun = requestedRun = undefined;
-      byId("run-detail").hidden = true;
-      history.replaceState(null, "", window.location.pathname);
-    }
-    byId("library-status").textContent = `Deleted “${run.name}”.`;
-    await loadRuns();
+    if (requestedRun === selection) clearDetail();
+    libraryStatus.textContent = `Deleted “${run.name}”.`;
+    await refreshRuns();
   } catch (error) {
-    byId("library-status").textContent = error.message;
-    if (requestedRun === run.id) byId("delete-run").disabled = false;
+    libraryStatus.textContent = error.message;
+    if (requestedRun === selection) deleteRun.disabled = false;
   }
+});
+
+async function updatePublication(path, body, success) {
+  publicationPending = publishRun.disabled = publishAll.disabled = deleteRun.disabled = true;
+  try {
+    const result = await request(path, "POST", body);
+    await refreshRuns();
+    libraryStatus.textContent = success(result);
+  } catch (error) {
+    libraryStatus.textContent = `Could not update publication. ${error.message}`;
+  } finally {
+    publicationPending = publishAll.disabled = false;
+    if (currentRun && !currentRun.isPublic && requestedRun?.id === currentRun.record.id) {
+      renderDetailActions(currentRun.record, false);
+    }
+  }
+}
+
+publishRun.addEventListener("click", () => {
+  const run = currentRun?.record;
+  if (!run || currentRun.isPublic || publicationPending) return;
+  const published = !run.public_id;
+  updatePublication(`/api/runs/${encodeURIComponent(run.id)}/publication`, { published }, (result) => {
+    run.public_id = result.public_id;
+    return `${published ? "Published" : "Unpublished"} “${run.name}”.`;
+  });
+});
+
+publishAll.addEventListener("click", () => {
+  if (publicationPending || !window.confirm("Publish the results and recorded replays for all runs currently saved in your account? Anyone with the site link will be able to view them.")) return;
+  updatePublication("/api/runs/publication", {}, ({ published }) => {
+    if (currentRun && !currentRun.isPublic) {
+      const updated = myRuns.find((run) => run.id === currentRun.record.id);
+      if (updated) currentRun.record.public_id = updated.public_id;
+    }
+    return `Published ${published} ${published === 1 ? "run" : "runs"}.`;
+  });
 });
 
 async function start() {
   try {
-    const runs = await loadRuns();
-    byId("library-status").textContent = runs.length
-      ? `${runs.length} saved ${runs.length === 1 ? "run" : "runs"}.`
-      : "No saved runs yet.";
-    const selected = new URLSearchParams(window.location.search).get("run");
-    if (selected && runs.some((run) => run.id === selected)) openRun(selected);
+    await loadRuns();
+    const publicId = initialSelection.get("public");
+    const personalId = initialSelection.get("run");
+    const showingPublic = !!publicRuns && (publicId || (!personalId && !myRuns?.length));
+    libraryView.value = showingPublic ? "public" : "personal";
+    renderRows();
+    showRunCount();
+    if (publicId) openRun(publicId, true);
+    else if (personalId) openRun(personalId);
   } catch (error) {
-    byId("library-status").textContent = `Could not load saved runs. ${error.message}`;
+    libraryStatus.textContent = `Could not load saved runs. ${error.message}`;
   }
 }
 

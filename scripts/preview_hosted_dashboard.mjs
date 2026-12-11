@@ -20,9 +20,10 @@ const env = {
           return {
             all: () => ({ results: statement.all(...values) }),
             first: () => statement.get(...values),
-            run: () => statement.run(...values),
+            run: () => ({ meta: { changes: statement.run(...values).changes } }),
           };
         },
+        all: () => ({ results: statement.all() }),
       };
     },
   },

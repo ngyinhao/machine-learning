@@ -11,6 +11,8 @@
 .run-list-heading, .detail-heading { margin: 0; padding: 13px 0 10px; }
 .run-list-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
 .run-list-heading h2, .run-detail h2 { font-size: 1.15rem; }
+.library-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.library-controls [hidden], .detail-actions [hidden] { display: none; }
 .run-sort { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: .87rem; }
 .run-sort select { width: auto; }
 .run-table-wrap { position: relative; overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; }

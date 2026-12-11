@@ -3,6 +3,8 @@ import { createFactoryRenderer } from "./factory-renderer.js";
 const $=id=>document.getElementById(id);
 const query=new URLSearchParams(location.search);
 const runId=query.get("run");
+const publicId=query.get("public");
+const runSelection=publicId?{public:publicId}:{run:runId};
 const referenceData=window.factoryReplays;
 const phases=[
   "navigation","stocked_racks","charging_dock","pack_and_stage",
@@ -10,8 +12,9 @@ const phases=[
 ];
 
 async function loadSavedRun(){
-  if(!runId)return null;
-  const response=await fetch(`/api/runs/${encodeURIComponent(runId)}`);
+  const id=publicId??runId;
+  if(!id)return null;
+  const response=await fetch(`/api/${publicId?"public-runs":"runs"}/${encodeURIComponent(id)}`);
   const payload=await response.json();
   if(!response.ok)throw new Error(payload.error||"Saved run could not be loaded.");
   const factory=payload.archive?.factory;
@@ -107,25 +110,28 @@ function renderPhases(){
   data.phases.forEach(({title},phase)=>{const b=button(null,()=>activate(phase));b.append(node("span",`V${phase}`),node("strong",title));nav.append(b)});
 }
 function displayUrl(path){
-  const selection=new URLSearchParams(savedRun?{run:runId}:{phase:state.phase,scenario:state.scenario});
+  const selection=new URLSearchParams(savedRun?runSelection:{phase:state.phase,scenario:state.scenario});
   return `${path}?${selection}`;
 }
 async function loadRunOptions(){
   const select=$("replay-run");
   if(sandboxMode)select.options[0].textContent="Deterministic dispatch";
   const base=immersive?`/?phase=${state.phase}`:"/factory/";
+  if(savedRun&&publicId)select.add(new Option(savedRun.name,"published",true,true));
   select.addEventListener("change",()=>{
+    if(select.value==="published")return;
     const target=select.value?`/?run=${encodeURIComponent(select.value)}`:base;
     location.assign(sandboxMode?`${target}&sandbox=1`:target);
   });
   try{
     const response=await fetch("/api/runs");
+    if(response.status===401)return;
     const payload=await response.json();
     if(!response.ok)throw new Error(payload.error);
     for(const run of payload.runs){
       if(!immersive||run.environment===phases[state.phase])select.add(new Option(run.name,run.id));
     }
-    select.value=savedRun?runId:"";
+    if(!publicId)select.value=savedRun?runId:"";
   }catch(error){
     const status=$("replay-library-status");
     status.hidden=false;
@@ -254,11 +260,11 @@ function updateRunControls(info){
   if(loopsReference()){
     label("replayDescription",`${info.description} This recorded reference shift repeats. Select a saved V7 policy to run a live evaluation.`);
   }
-  $("results-link").href=savedRun?`/runs.html?run=${encodeURIComponent(runId)}`:"/runs.html";
+  $("results-link").href=savedRun?`/runs.html?${new URLSearchParams(runSelection)}`:"/runs.html";
   const sandboxLink=$("sandbox-link");
   sandboxLink.hidden=!sandboxAvailable;
   if(sandboxAvailable){
-    const target=new URLSearchParams(savedRun?{run:runId}:{phase:"7"});
+    const target=new URLSearchParams(savedRun?runSelection:{phase:"7"});
     if(!sandboxMode)target.set("sandbox","1");
     sandboxLink.href=`/?${target}`;
     sandboxLink.textContent=sandboxMode?"Exit sandbox":"Live Sandbox";
