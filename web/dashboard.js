@@ -229,6 +229,7 @@ function runArchive(name, replay, provenance, policy, replayConfig) {
     notes: byId("run-notes").value.trim(),
     provenance,
     config: runConfig,
+    study_panel: studyEvaluation?.evaluation.panel,
     summary: {
       episodes: history.length,
       successes,
@@ -1393,10 +1394,10 @@ function collectTrainingSettings() {
   return config;
 }
 
-byId("load-study-config").addEventListener("click", async () => {
+async function loadStudySettings(json, { fromSavedRun = false } = {}) {
   const feedback = byId("study-config-status");
   try {
-    const input = JSON.parse(byId("study-config").value);
+    const input = JSON.parse(json);
     const config = input?.config ?? input;
     if (!config || typeof config !== "object" || Array.isArray(config)) {
       throw new Error("Use a training configuration object.");
@@ -1523,14 +1524,16 @@ byId("load-study-config").addEventListener("click", async () => {
     if (["layout-validation", "offset-transfer"].includes(studyPanel) && !hasLayouts(config.environment)) {
       throw new Error("The reserved layout validation cases are available in V4.");
     }
+    let simulatorChanged = false;
     if (input.provenance?.simulator_sha256 !== undefined) {
       const response = await fetch("/provenance.json");
       if (!response.ok) throw new Error("Could not verify the simulator version.");
       const current = await response.json();
-      if (input.provenance.simulator_sha256 !== current.simulator_sha256) {
+      simulatorChanged = input.provenance.simulator_sha256 !== current.simulator_sha256;
+      if (simulatorChanged && !fromSavedRun) {
         throw new Error("These settings were recorded with a different simulator version.");
       }
-      if (settings.disabled) throw new Error("Finish the current training action and try again.");
+      if (pending || status === "Training") throw new Error("Finish the current training action and try again.");
     }
     environment.value = config.environment;
     environment.dispatchEvent(new Event("change"));
@@ -1577,12 +1580,32 @@ byId("load-study-config").addEventListener("click", async () => {
     loadNumbers(hyperparameterFields, importedParameters);
     if (!byId("episodes").validity.valid || !byId("seed").validity.valid) throw new Error("Check the episode count and seed.");
     if (studyPanel !== undefined) panel.value = studyPanel;
-    feedback.textContent = `Loaded the settings for seed ${config.seed}. Start training to reproduce this policy.`;
+    feedback.textContent = `Loaded the settings for seed ${config.seed}. ${simulatorChanged
+      ? "This simulator version differs from the saved run. Training results may differ."
+      : "Start training to reproduce this policy."}`;
     refreshRunSummary();
   } catch (error) {
     feedback.textContent = `Could not load study settings. ${error.message}`;
   }
-});
+}
+
+byId("load-study-config").addEventListener("click", () => loadStudySettings(byId("study-config").value));
+
+async function loadSavedStudyRun(savedId) {
+  try {
+    if (!/^[a-f0-9]{32}$/.test(savedId)) throw new Error("Open the run again from Saved Runs.");
+    const { archive } = await runLibraryRequest(`/api/runs/${savedId}`);
+    const configInput = byId("study-config");
+    configInput.value = JSON.stringify({
+      config: archive.config,
+      provenance: archive.provenance,
+      evaluation: archive.study_panel ? { panel: archive.study_panel } : undefined,
+    }, null, 2);
+    await loadStudySettings(configInput.value, { fromSavedRun: true });
+  } catch (error) {
+    byId("study-config-status").textContent = `Could not load the saved run. ${error.message}`;
+  }
+}
 
 setup.addEventListener("submit", async (event) => {
   event.preventDefault();
@@ -2005,7 +2028,7 @@ new ResizeObserver(() => {
   paintCurrentMap();
 }).observe(map);
 
-Promise.all([request("warehouse"), request("hyperparameters")]).then(([data, schema]) => {
+Promise.all([request("warehouse"), request("hyperparameters")]).then(async ([data, schema]) => {
   world = data;
   byId("episodes").max = data.max_episodes;
   byId("charge-bucket").max = data.charge_bucket_max;
@@ -2026,11 +2049,18 @@ Promise.all([request("warehouse"), request("hyperparameters")]).then(([data, sch
   updateEnvironmentSettings();
   byId("reward-settings").hidden = false;
   byId("advanced-settings").hidden = false;
+  const savedId = new URLSearchParams(location.search).get("reproduce");
+  if (savedId !== null) await loadSavedStudyRun(savedId);
   status = "Ready";
   previewWarehouse();
   refreshRunSummary();
   refreshMetrics();
   refreshControls();
+  if (savedId !== null) {
+    byId("study-config-section").open = true;
+    openConfiguration();
+    byId("study-config-status").focus();
+  }
 }).catch((error) => {
   status = "Disconnected";
   refreshControls();

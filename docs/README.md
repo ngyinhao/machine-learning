@@ -113,7 +113,9 @@ All six learners are available in V0–V7. Every new run starts with a fresh pol
 
 For scripted runs, pass `reward_weights` with any of `delivery_reward`, `time_cost`, `energy_cost`, `blocked_cost`, or `failure_cost` set to a number from 0 to 1,000. The optional `pickup_reward` (V1–V7) and `packing_reward` (V3–V7) credit each completed event once per order and default to zero. These fields are also available under **Configure → Reward weights**.
 
-To reproduce one local study fit, paste its `config_json` value from the runs CSV into **Configure → Reproduce a study run**, load it, and start training. Open **Study evaluation** when training ends and select the case panel specified by the manifest. An initial confirmation run uses **Initial confirmation** and a manifest with `replication: true` uses **Replication confirmation**. Check the matched per-case results with **Download study results**, then repeat for the other seeds.
+To retrain a saved run, open it in **Saved Runs** and choose **Reproduce study run**. Review the imported settings in **Configure**, then click **Start training**. If you evaluated a study panel before saving the run, the import also selects that panel. Compatible settings from older simulator versions load with a warning that results may differ.
+
+To reproduce a study fit from a runs CSV, paste its `config_json` value into **Configure → Reproduce a study run**, load it, and start training. Open **Study evaluation** when training ends and confirm the case panel specified by the manifest. An initial confirmation run uses **Initial confirmation** and a manifest with `replication: true` uses **Replication confirmation**. Check the matched per-case results with **Download study results**, then repeat for the other seeds.
 
 The local dashboard keeps one active training run in server memory. Download the CSV before replacing that run or shutting down the server.
 

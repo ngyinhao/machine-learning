@@ -258,12 +258,12 @@
             </fieldset>
             <p id="monitor-settings-note" class="hint">Sampling settings apply to the next run.</p>
           </details>
-          <details class="advanced-settings">
+          <details id="study-config-section" class="advanced-settings">
             <summary>Reproduce a study run</summary>
             <label for="study-config">Run settings JSON from the study CSV or results file</label>
             <textarea id="study-config" rows="4" spellcheck="false"></textarea>
             <button id="load-study-config" type="button" disabled>Load study settings</button>
-            <p id="study-config-status" class="hint" role="status"></p>
+            <p id="study-config-status" class="hint" role="status" tabindex="-1"></p>
           </details>
           <details id="replay-settings" hidden>
             <summary>Policy replay</summary>

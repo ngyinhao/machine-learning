@@ -321,6 +321,9 @@ function renderDetail(record, isPublic) {
     item.append(title, metric);
     return item;
   }));
+  const reproduce = byId("detail-reproduce");
+  reproduce.hidden = isPublic;
+  reproduce.href = `/train/?reproduce=${encodeURIComponent(record.id)}`;
   const factory = byId("detail-factory");
   factory.href = `/?${isPublic ? "public" : "run"}=${encodeURIComponent(record.id)}`;
   renderDetailActions(record, isPublic);
