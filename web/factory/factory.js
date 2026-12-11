@@ -113,46 +113,64 @@ function displayUrl(path){
   const selection=new URLSearchParams(savedRun?runSelection:{phase:state.phase,scenario:state.scenario});
   return `${path}?${selection}`;
 }
-async function loadRunGroup(path,parameter,title,unavailableStatus){
+async function fetchRunOptions(path,unavailableStatus){
   const response=await fetch(path);
-  if(response.status===unavailableStatus)return null;
-  const payload=await response.json();
-  if(!response.ok)throw new Error(payload.error);
-  const group=node("optgroup");
-  group.label=title;
-  for(const run of payload.runs){
-    if(!immersive||run.environment===phases[state.phase]){
-      const selection=new URLSearchParams({[parameter]:run.id});
-      group.append(new Option(run.name,selection.toString()));
-    }
-  }
-  return group;
+  if(response.status===unavailableStatus)return [];
+  if(!response.ok)throw new Error(`Run library returned ${response.status}.`);
+  return (await response.json()).runs;
 }
 async function loadRunOptions(){
   const select=$("replay-run");
   if(sandboxMode)select.options[0].textContent="Deterministic dispatch";
   const base=immersive?`/?phase=${state.phase}`:"/factory/";
   select.addEventListener("change",()=>{
-    const target=select.value?`/?${select.value}`:base;
-    location.assign(sandboxMode?`${target}&sandbox=1`:target);
+    const params=new URLSearchParams(select.value);
+    if(sandboxMode)params.set("sandbox","1");
+    const target=select.value?`/?${params}`:sandboxMode?`${base}&sandbox=1`:base;
+    location.assign(target);
   });
-  const libraries=[loadRunGroup("/api/runs","run","My runs",401)];
-  if(!sandboxMode)libraries.push(loadRunGroup("/api/public-runs","public","Public runs",404));
-  for(const result of await Promise.allSettled(libraries)){
-    if(result.status==="rejected"){
-      const status=$("replay-library-status");
-      status.hidden=false;
-      status.textContent=result.reason.message||"Saved runs are temporarily unavailable.";
-    }else if(result.value?.childElementCount){
-      select.add(result.value);
-    }
+
+  const [mine,published]=await Promise.allSettled([
+    fetchRunOptions("/api/runs",401),
+    sandboxMode?[]:fetchRunOptions("/api/public-runs",404),
+  ]);
+  const matchesPhase=run=>!immersive||run.environment===phases[state.phase];
+  const myRuns=(mine.value??[]).filter(matchesPhase);
+  const myPublicIds=new Set(myRuns.map(run=>run.public_id).filter(Boolean));
+  const publicRuns=(published.value??[]).filter(run=>matchesPhase(run)&&!myPublicIds.has(run.id));
+  if(savedRun&&publicId&&!myPublicIds.has(publicId)&&!publicRuns.some(run=>run.id===publicId)){
+    publicRuns.push(savedRun);
   }
+
+  const myGroup=node("optgroup");
+  myGroup.label="My runs";
+  for(const run of myRuns){
+    const name=run.public_id?`${run.name} · Published`:run.name;
+    myGroup.append(new Option(name,`run=${encodeURIComponent(run.id)}`));
+  }
+  const publicGroup=node("optgroup");
+  publicGroup.label="Public runs";
+  for(const run of publicRuns){
+    publicGroup.append(new Option(run.name,`public=${encodeURIComponent(run.id)}`));
+  }
+  if(myGroup.children.length)select.append(myGroup);
+  if(publicGroup.children.length)select.append(publicGroup);
+
   if(savedRun){
-    const selected=new URLSearchParams(runSelection).toString();
-    if(!Array.from(select.options).some(option=>option.value===selected)){
-      select.add(new Option(savedRun.name,selected));
+    const current=new URLSearchParams(runSelection).toString();
+    if(!Array.from(select.options).some(option=>option.value===current)){
+      const preview=new Option(publicId?"Viewing published replay":savedRun.name,current);
+      preview.disabled=true;
+      select.add(preview);
     }
-    select.value=selected;
+    select.value=current;
+  }
+  if(mine.status==="rejected"||published.status==="rejected"){
+    const status=$("replay-library-status");
+    status.hidden=false;
+    status.textContent=mine.status==="rejected"
+      ?published.status==="rejected"?"Saved runs are temporarily unavailable.":"My runs are temporarily unavailable."
+      :"Public runs are temporarily unavailable.";
   }
 }
 
