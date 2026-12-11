@@ -359,8 +359,9 @@ def check_public_runs(browser, page, url, saved_name, saved_url, saved_count):
     assert owner.get(public_library_url, headers=anonymous).json() == {"runs": []}
     assert owner.post(publication_url, headers=anonymous, data={"published": True}).status == 401
     assert owner.post(publication_url, headers=other, data={"published": True}).status == 404
-    other_archive = {**owner.get(saved_url).json()["archive"], "run_id": uuid4().hex, "name": "Other account's private run"}
+    other_archive = {**owner.get(saved_url).json()["archive"], "run_id": uuid4().hex}
     assert owner.post(f"{url}/api/runs", headers=other, data={"archive": other_archive}).status == 201
+    other_publication_url = f"{url}/api/runs/{other_archive['run_id']}/publication"
 
     page.get_by_role("row").filter(has_text=saved_name).get_by_role("button", name="Review").click()
     expect(page.get_by_role("button", name="Publish run", exact=True)).to_be_visible()
@@ -375,9 +376,41 @@ def check_public_runs(browser, page, url, saved_name, saved_url, saved_count):
     assert owner.delete(public_url, headers=anonymous).status == 405
     assert owner.post(publication_url, data={"published": True}).json()["public_id"] == public_id
 
+    phase = ("navigation", "stocked_racks", "charging_dock", "pack_and_stage", "multiple_layouts",
+             "shared_aisles", "two_learning_robots", "continuous_fulfillment").index(published_archive["config"]["environment"])
+    factory_url = f"{url}/?phase={phase}"
+    owner_run_id = saved_url.rsplit("/", 1)[1]
+    other_public_id = owner.post(other_publication_url, headers=other, data={"published": True}).json()["public_id"]
+    picker_page = page.context.new_page()
+    try:
+        picker_page.goto(factory_url)
+        picker_page.locator("#runPanel summary").first.click()
+        picker = picker_page.locator("#replay-run")
+        expect(picker.locator(f'optgroup[label="My runs"] option[value="run={owner_run_id}"]')).to_have_text(
+            f"{saved_name} · Published"
+        )
+        expect(picker.locator('optgroup[label="Public runs"] option')).to_have_text([saved_name])
+        expect(picker.locator(f'option[value="public={public_id}"]')).to_have_count(0)
+        expect(picker.locator(f'option[value="public={other_public_id}"]')).to_have_text(saved_name)
+        picker.select_option(f"run={owner_run_id}")
+        expect(picker_page.locator("#runContext")).to_have_text(f"{saved_name} · Live evaluation")
+        picker_page.goto(f"{url}/{public_search}")
+        expect(picker_page.locator("#runContext")).to_have_text(f"{saved_name} · Recorded replay")
+        expect(picker.locator("option:checked")).to_have_text("Viewing published replay")
+    finally:
+        picker_page.close()
+        assert owner.post(other_publication_url, headers=other, data={"published": False}).ok
+
     visitor = browser.new_context(extra_http_headers=anonymous, reduced_motion="reduce")
     try:
         visitor_page = visitor.new_page()
+        visitor_page.goto(factory_url)
+        visitor_page.locator("#runPanel summary").first.click()
+        picker = visitor_page.locator("#replay-run")
+        expect(picker.locator('optgroup[label="Public runs"] option')).to_have_text([saved_name])
+        expect(picker.locator('optgroup[label="My runs"]')).to_have_count(0)
+        picker.select_option(f"public={public_id}")
+        expect(visitor_page.locator("#runContext")).to_have_text(f"{saved_name} · Recorded replay")
         visitor_page.goto(f"{url}/runs.html")
         expect(visitor_page.locator("#library-status")).to_have_text("1 public run.")
         visitor_page.goto(f"{url}/runs.html{public_search}")
