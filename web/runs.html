@@ -32,13 +32,24 @@
     <section class="run-list" aria-labelledby="run-list-heading">
       <div class="run-list-heading">
         <h2 id="run-list-heading">Run library</h2>
-        <label class="run-sort" for="run-sort">
-          Sort by
-          <select id="run-sort">
-            <option value="phase">Phase (V0 to V7)</option>
-            <option value="newest">Newest first</option>
-          </select>
-        </label>
+        <div class="library-controls">
+          <a id="library-sign-in" class="site-link" href="/signin-with-chatgpt?return_to=/runs.html" hidden>Sign in to see your runs</a>
+          <label class="run-sort" for="library-view" hidden>
+            Show
+            <select id="library-view">
+              <option value="personal">My runs</option>
+              <option value="public">Public runs</option>
+            </select>
+          </label>
+          <button type="button" id="publish-all" hidden>Publish all my runs</button>
+          <label class="run-sort" for="run-sort">
+            Sort by
+            <select id="run-sort">
+              <option value="phase">Phase (V0 to V7)</option>
+              <option value="newest">Newest first</option>
+            </select>
+          </label>
+        </div>
       </div>
       <div class="run-table-wrap">
         <table id="run-table">
@@ -54,6 +65,8 @@
         <div><h2 id="detail-name"></h2><p id="detail-meta"></p></div>
         <div class="detail-actions">
           <a id="detail-factory" class="site-link" href="">Open in Factory Display</a>
+          <a id="detail-public-link" class="site-link" href="" hidden>Open public page</a>
+          <button type="button" id="publish-run" hidden>Publish run</button>
           <button type="button" id="delete-run">Delete saved run</button>
         </div>
       </div>

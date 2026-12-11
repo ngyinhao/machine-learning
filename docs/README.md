@@ -42,6 +42,8 @@ The dashboard opens in full-window **Factory Studio**. With no saved run selecte
 
 **Saved Runs** shows the configuration, simulator fingerprint, learning curve, and captured policy evaluation. Open a new saved run in Studio to start a fresh evaluation using its frozen policy. Choose an evaluation scenario or a sampled fleet trial where available. Each live evaluation ends with its outcome on screen. Older saved runs open their recorded replay. After publication on [Warehouse RL Lab on ChatGPT Sites](https://warehouse-rl-lab.teamngnew-6178.chatgpt.site), sign in with the same ChatGPT account to open saved runs on another device. The Site indexes runs in D1 and keeps their full archives in R2. In-progress training lives in its original tab. **Saved configurations** are stored in the browser profile.
 
+On the hosted dashboard, use **Publish run** when reviewing one of your saved runs, or **Publish all my runs** to publish your current library. Visitors can browse **Public runs** or open a run's direct public link to see the results and recorded replay. Run notes and learned checkpoints stay in the owner's archive. New saves are private. Use **Unpublish run** to remove a run from the public library and revoke its current link.
+
 Run `python scripts/build_hosted_dashboard.py` to build the Worker and database migrations into `sites/warehouse-rl-lab/worker-dist`. The hosted URL serves the published version until a new version is deployed.
 
 ## Run a local preview
@@ -79,7 +81,7 @@ Push feature branches and open pull requests to `main`. GitHub Actions runs the 
 Publish to the existing Warehouse RL Lab Site whenever a task changes the hosted dashboard. A verified local worktree can be deployed before its branch is committed, pushed, or merged on GitHub.
 
 1. Run both dashboard smoke checks from the task worktree. Use the Worker and migrations the hosted smoke check builds in `sites/warehouse-rl-lab/worker-dist`.
-2. Update the existing Site's separate source repository with the verified Worker and migrations under `dist`. Keep the existing Site ID, remove the static hosting setting, and bind D1 as `RUNS_DB` and R2 as `RUN_ARCHIVES` in the hosting manifest. Commit and push the Site source so ChatGPT Sites can deploy the exact build. Save and deploy that version with the existing access settings.
+2. Update the existing Site's separate source repository with the verified Worker under `dist` and the migrations under both `drizzle` and `dist/drizzle`. The Sites packaging helper copies root `drizzle` into `dist/.openai/drizzle`, where the publisher finds new migrations. Check that the release archive includes any new SQL files there. Keep the existing Site ID, remove the static hosting setting, and bind D1 as `RUNS_DB` and R2 as `RUN_ARCHIVES` in the hosting manifest. Commit and push the Site source so ChatGPT Sites can deploy the exact build. Save and deploy that version with the existing access settings.
 3. Verify the deployment and reopen two saved sample runs from a separate signed-in browser profile. Record the task branch and base commit, whether the build includes uncommitted changes, the Site source commit, the live version, and the URL.
 
 ## Watch a training run

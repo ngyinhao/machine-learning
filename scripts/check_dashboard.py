@@ -6,6 +6,7 @@ import subprocess
 import sys
 from pathlib import Path
 from threading import Timer
+from uuid import uuid4
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -349,6 +350,58 @@ def check_hosted_archive_limit(context, url, archive, maximum_episodes):
     assert response.status == 400, response.text()
 
 
+def check_public_runs(browser, page, url, saved_name, saved_url, saved_count):
+    owner = page.context.request
+    other = {"X-Preview-Identity": "other-owner"}
+    anonymous = {"X-Preview-Identity": "anonymous"}
+    publication_url = f"{saved_url}/publication"
+    public_library_url = f"{url}/api/public-runs"
+    assert owner.get(public_library_url, headers=anonymous).json() == {"runs": []}
+    assert owner.post(publication_url, headers=anonymous, data={"published": True}).status == 401
+    assert owner.post(publication_url, headers=other, data={"published": True}).status == 404
+    other_archive = {**owner.get(saved_url).json()["archive"], "run_id": uuid4().hex, "name": "Other account's private run"}
+    assert owner.post(f"{url}/api/runs", headers=other, data={"archive": other_archive}).status == 201
+
+    page.get_by_role("row").filter(has_text=saved_name).get_by_role("button", name="Review").click()
+    expect(page.get_by_role("button", name="Publish run", exact=True)).to_be_visible()
+    page.get_by_role("button", name="Publish run", exact=True).click()
+    public_link = page.get_by_role("link", name="Open public page")
+    expect(public_link).to_be_visible()
+    public_search = public_link.get_attribute("href")
+    public_id = public_search.split("=")[1]
+    public_url = f"{public_library_url}/{public_id}"
+    published_archive = owner.get(public_url, headers=anonymous).json()["archive"]
+    assert "notes" not in published_archive and "policy" not in published_archive and "run_id" not in published_archive
+    assert owner.delete(public_url, headers=anonymous).status == 405
+    assert owner.post(publication_url, data={"published": True}).json()["public_id"] == public_id
+
+    visitor = browser.new_context(extra_http_headers=anonymous, reduced_motion="reduce")
+    try:
+        visitor_page = visitor.new_page()
+        visitor_page.goto(f"{url}/runs.html")
+        expect(visitor_page.locator("#library-status")).to_have_text("1 public run.")
+        visitor_page.goto(f"{url}/runs.html{public_search}")
+        expect(visitor_page.locator("#detail-name")).to_have_text(saved_name)
+        expect(visitor_page.locator("#detail-notes")).to_be_hidden()
+        expect(visitor_page.locator("#delete-run")).to_be_hidden()
+        expect(visitor_page.locator("#publish-run")).to_be_hidden()
+        visitor_page.locator("#detail-factory").click()
+        expect(visitor_page.locator("#runContext")).to_have_text(f"{saved_name} · Recorded replay")
+        expect(visitor_page.locator("#results-link")).to_have_attribute("href", f"/runs.html{public_search}")
+    finally:
+        visitor.close()
+
+    page.get_by_role("button", name="Unpublish run", exact=True).click()
+    expect(public_link).to_be_hidden()
+    assert owner.get(public_url, headers=anonymous).status == 404
+    page.once("dialog", lambda dialog: dialog.accept())
+    page.get_by_role("button", name="Publish all my runs").click()
+    expect(page.locator("#library-status")).to_have_text(f"Published {saved_count} runs.")
+    public_run_ids = {run["id"] for run in owner.get(public_library_url, headers=anonymous).json()["runs"]}
+    assert len(public_run_ids) == saved_count and public_id not in public_run_ids
+    assert owner.get(f"{url}/api/runs", headers=other).json()["runs"][0]["public_id"] is None
+
+
 def check_saved_run_library(browser, url, records, hosted, maximum_episodes):
     context = browser.new_context(viewport={"width": 390, "height": 844}, reduced_motion="reduce")
     try:
@@ -447,6 +500,7 @@ def check_saved_run_library(browser, url, records, hosted, maximum_episodes):
             ).json() == {"runs": []}
             assert context.request.delete(saved_url, headers={"X-Preview-Identity": "anonymous"}).status == 401
             assert context.request.delete(saved_url, headers={"X-Preview-Identity": "other-owner"}).status == 404
+            check_public_runs(browser, page, url, saved_name, saved_url, len(records))
             check_hosted_archive_limit(context, url, context.request.get(saved_url).json()["archive"], maximum_episodes)
         sort.select_option("newest")
         page.get_by_role("row").filter(has_text=saved_name).get_by_role("button", name="Review").click()

@@ -95,20 +95,59 @@ async function saveRun(request, env, owner) {
 
 async function listRuns(env, owner) {
   const result = await env.RUNS_DB.prepare(
-    `SELECT ${metadataColumns} FROM saved_runs WHERE owner_id = ? ORDER BY saved_at DESC`,
+    `SELECT ${metadataColumns}, public_id FROM saved_runs WHERE owner_id = ? ORDER BY saved_at DESC`,
   ).bind(owner).all();
   return json({ runs: result.results });
 }
 
 async function getRun(env, owner, id) {
   const record = await env.RUNS_DB.prepare(
-    `SELECT ${metadataColumns}, archive_key FROM saved_runs WHERE owner_id = ? AND id = ?`,
+    `SELECT ${metadataColumns}, public_id, archive_key FROM saved_runs WHERE owner_id = ? AND id = ?`,
   ).bind(owner, id).first();
   if (!record) return errorResponse("Saved run not found.", 404);
   const { archive_key: key, ...metadata } = record;
   const archive = await env.RUN_ARCHIVES.get(key);
   if (!archive) return errorResponse("The saved run archive is unavailable.", 503);
   return json({ ...metadata, archive: await archive.json() });
+}
+
+const publicColumns = "public_id AS id, name, environment, algorithm, episodes, saved_at";
+
+async function publicRuns(env, id) {
+  if (!id) {
+    const result = await env.RUNS_DB.prepare(
+      `SELECT ${publicColumns} FROM saved_runs WHERE public_id IS NOT NULL ORDER BY saved_at DESC`,
+    ).all();
+    return json({ runs: result.results });
+  }
+  const record = await env.RUNS_DB.prepare(
+    `SELECT ${publicColumns}, archive_key FROM saved_runs WHERE public_id = ?`,
+  ).bind(id).first();
+  if (!record) return errorResponse("Published run not found.", 404);
+  const { archive_key: key, ...metadata } = record;
+  const archive = await env.RUN_ARCHIVES.get(key);
+  if (!archive) return errorResponse("The published run archive is unavailable.", 503);
+  const { schema_version, kind, provenance, config, summary, history, replay, factory } = await archive.json();
+  return json({ ...metadata, archive: { schema_version, kind, provenance, config, summary, history, replay, factory } });
+}
+
+async function updatePublication(request, env, owner, id) {
+  if (request.headers.get("Content-Type")?.split(";")[0].trim().toLowerCase() !== "application/json") {
+    return errorResponse("Send a JSON publication request.", 415);
+  }
+  if (!id) {
+    const result = await env.RUNS_DB.prepare(
+      "UPDATE saved_runs SET public_id = lower(hex(randomblob(16))) WHERE owner_id = ? AND public_id IS NULL",
+    ).bind(owner).run();
+    return json({ published: result.meta.changes });
+  }
+  const body = await request.json().catch(() => null);
+  if (typeof body?.published !== "boolean") return errorResponse("Specify whether to publish the run.", 400);
+  const row = await env.RUNS_DB.prepare(
+    `UPDATE saved_runs SET public_id = CASE WHEN ? THEN COALESCE(public_id, lower(hex(randomblob(16)))) ELSE NULL END
+     WHERE owner_id = ? AND id = ? RETURNING public_id`,
+  ).bind(Number(body.published), owner, id).first();
+  return row ? json(row) : errorResponse("Saved run not found.", 404);
 }
 
 async function deleteRun(env, owner, id) {
@@ -125,6 +164,17 @@ async function deleteRun(env, owner, id) {
 export default {
   async fetch(request, env) {
     const { pathname } = new URL(request.url);
+    if (pathname === "/api/public-runs" || pathname.startsWith("/api/public-runs/")) {
+      if (request.method !== "GET") return errorResponse("Method not allowed.", 405);
+      const id = pathname === "/api/public-runs" ? null : pathname.slice("/api/public-runs/".length);
+      if (id !== null && !runIdPattern.test(id)) return errorResponse("Published run not found.", 404);
+      try {
+        return await publicRuns(env, id);
+      } catch (error) {
+        console.error("Public run API failed", error);
+        return errorResponse("Published runs are temporarily unavailable.", 500);
+      }
+    }
     if (pathname === "/api/runs" || pathname.startsWith("/api/runs/")) {
       const owner = request.headers.get("oai-authenticated-user-id");
       if (!owner) return errorResponse("Sign in to access your saved runs.", 401);
@@ -132,6 +182,10 @@ export default {
         if (pathname === "/api/runs") {
           if (request.method === "GET") return await listRuns(env, owner);
           if (request.method === "POST") return await saveRun(request, env, owner);
+        } else if (request.method === "POST") {
+          if (pathname === "/api/runs/publication") return await updatePublication(request, env, owner);
+          const publication = pathname.match(/^\/api\/runs\/([a-f0-9]{32})\/publication$/);
+          if (publication) return await updatePublication(request, env, owner, publication[1]);
         } else if (request.method === "GET" || request.method === "DELETE") {
           const id = pathname.slice("/api/runs/".length);
           if (!runIdPattern.test(id)) return errorResponse("Saved run not found.", 404);
