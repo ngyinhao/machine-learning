@@ -6,7 +6,7 @@ date: "8 December 2026"
 
 # Abstract / Executive Summary
 
-Autonomous mobile robots must deliver the correct items while managing battery charge, packing access, and shared aisles. This study evaluated learned movement in eight increasingly complex warehouse simulations. Four implementations entered a matched default, reward-only, and tuned screen. A companion study evaluated REINFORCE and the site's A2C-related Actor–Critic under the same simulator and cases, tuning their training budgets. Each fit started from scratch. Only V0 met its acceptance criterion in the expanded screen. Q-learning, SARSA, REINFORCE, and Actor–Critic tied on the V0 ranking at 4/4 each. Targeted experiments found passing configurations for the other phases. Q-learning passed 8/8 in V1. SARSA passed 16/16 in V2 plus 8/8 on a second charge panel, and led the two fully passing V3 candidates on time and energy. Factored PPO passed 32/32 in V4 on two floors excluded from training. Q-learning passed 32/32 in V5 and 16/16 in V6. Factored SARSA with development checkpoint selection passed 16/16 in V7, staging four orders per 80-tick shift. Deterministic dispatch matched that throughput and had shorter mean order cycle times. Different search budgets, representations, and training conditions constrain broader rankings.
+Autonomous mobile robots must deliver the correct items while managing battery charge, packing access, and shared aisles. This study evaluated learned movement in eight increasingly complex warehouse simulations. Four implementations entered a matched default, reward-only, and tuned screen. A companion study evaluated REINFORCE and the site's A2C-related Actor–Critic under the same simulator and cases, tuning their training budgets. Each fit started from scratch. Only V0 met its acceptance criterion in the expanded screen. Q-learning, SARSA, REINFORCE, and Actor–Critic tied on the V0 ranking at 4/4 each. Targeted experiments found passing configurations for the other phases. Q-learning passed 8/8 in V1. SARSA passed 16/16 in V2 plus 8/8 on a second charge panel. In the four-method V3 follow-up, SARSA and PPO each passed 16/16, with SARSA leading on time and energy. Factored PPO passed 32/32 in V4 on two floors excluded from training. Q-learning passed 32/32 in V5 and 16/16 in V6. Factored SARSA with development checkpoint selection passed 16/16 in V7, staging four orders per 80-tick shift. Deterministic dispatch matched that throughput and had shorter mean order cycle times. Different search budgets, representations, and training conditions constrain broader rankings.
 
 # 1. Introduction and Problem Statement
 
@@ -128,7 +128,7 @@ Warehouse RL Lab lets the researcher import a run configuration, train from scra
 
 ## 5.1 Shortlist and defaults
 
-The original benchmark reserved two slots for discrete tabular methods whose TD targets differ, one for a shared nonlinear action-value model, and one for a clipped policy-optimization method. Q-learning, SARSA, DQN, and PPO filled those roles. The shortlist kept the initial search tractable. The companion comparison extends coverage to REINFORCE and Actor–Critic, using the same default and reward-only protocol and a separate budget-only tuning search.
+The original benchmark reserved two slots for discrete tabular methods whose TD targets differ, one for a shared nonlinear action-value model, and one for a clipped policy-optimization method. Q-learning, SARSA, DQN, and PPO filled those roles. The shortlist kept the initial search tractable. The companion comparison covered the two remaining course methods by testing REINFORCE and the site's A2C-related Actor–Critic. It used the same default and reward-only protocol and varied only the training budget during tuning.
 
 | Learner | Packaged settings for the common screen |
 | --- | --- |
@@ -240,7 +240,7 @@ DQN ranked first among the original four in all stages on fewer depletions, with
 | A2C-related Actor–Critic | 0/8 | 0/8 | 0/8 | 0 |
 | PPO | 0/8 | 0/8 | 0/8 | 0 |
 
-DQN led all six default and reward-only fits on fewer depletions. Among the original four, only DQN changed settings. It used floor 0.10 and decay fraction 0.60 and stayed ahead of PPO on energy at equal depletions and ranking time. Both companion methods used 360 episodes after budget selection. REINFORCE’s one pass put it first on the expanded tuned ranking.
+DQN led all six default and reward-only fits on fewer depletions. Among the original four, only DQN changed settings. It used floor 0.10 and decay fraction 0.60 and stayed ahead of PPO on energy at equal depletions and ranking time. Both companion methods used 360 episodes after budget selection. REINFORCE recorded the only V3 pass in the expanded screen. Its policy from training seed 7103 started with 48 charge units, picked up the refill at tick 29, packed it at tick 59, and staged it at tick 63. Actor–Critic remained at 0/8.
 
 ### V4
 
@@ -294,7 +294,7 @@ DQN led all three stages on fewer depletions. The tuned DQN used exploration flo
 
 PPO led all three stages on fewer depletions, with zero staged orders. It used actor rate 0.004 and a five-episode rollout. Q-learning used learning rate 0.12 and exploration floor 0.10, DQN used floor 0.10 and decay fraction 0.60, and SARSA retained default settings. REINFORCE selected 540 shifts and Actor–Critic selected 360.
 
-Only V0 cleared a full confirmation panel in the initial screen. The partial passes and failure patterns guided the targeted experiments in Section 6.3.
+Only V0 cleared a full confirmation panel in the initial screen. The results from the original four-method screen guided the targeted experiments in Section 6.3.
 
 ## 6.3 Targeted follow-ups by phase
 
@@ -322,6 +322,8 @@ The selected SARSA recipe used 2,900 episodes, varied starts, 4-unit charge band
 | SARSA | 0/16 | 0/16 | 1/16 full starts and 1/16 varied starts | 16/16 varied starts |
 
 ### V3 — Pick, pack, and stage
+
+The V3 operations comparison covered the original shortlist of Q-learning, SARSA, DQN, and PPO. It was complete before the companion screen recorded REINFORCE’s pass. The V3 evidence for REINFORCE and Actor–Critic therefore comes from the common screen in Section 6.2. Their performance with the longer training budget, revised rewards, and operations cases remains open.
 
 The first 2,400-episode Q-learning confirmation passed 7/8, including a low-charge refill depletion as its one failure. The extension used 4,800 episodes per fit, development seeds 9263 and 9277, and five development charges. It raised delivery credit to 200, enabled pickup and packing credits of 30 and 60, and reduced the failure coefficient to 75. These service rewards credit progress through the sequence. Fresh seeds 9413 and 9421 faced both items at charges 11, 17, 41, and 49. The exact evaluation charge values were excluded from varied training.
 
@@ -411,7 +413,7 @@ The study measured operational efficiency in simulation ticks and modeled energy
 
 The provisional leader is the learner chosen from the initial four-method development screen to test reward alternatives. The final selections draw on the later confirmation and follow-up results. Appendix A maps each selection to the archived run and trial records. [Evidence index](evidence/2026-12-08-bmds2114-hint-free/README.md)
 
-| Phase | Provisional leader from the initial screen | Best-supported final configuration | Confirmation outcome | Selection rationale |
+| Phase | Provisional leader from the four-method development screen | Best-supported final configuration | Confirmation outcome | Selection rationale |
 | --- | --- | --- | --- | --- |
 | V0 | Q-learning, tied with SARSA | **Q-learning** representative, tied with **SARSA, REINFORCE, and Actor–Critic** | 4/4 each at 7.00 ticks and 7.00 energy units | Four-way tie on the complete ranking. Q-learning was retained as the representative fit from the original shortlist. |
 | V1 | Q-learning | **Q-learning, packaged defaults at 480 episodes** | 8/8 at 14.00 ticks and 13.20 energy units | Cleared both items from both alternate starts per seed before any reward or learner-setting change. |
