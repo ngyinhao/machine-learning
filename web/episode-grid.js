@@ -30,13 +30,11 @@ class EpisodeGrid {
     this.showMaps = false;
     this.control.addEventListener("click", () => this.toggle());
     this.motion.addEventListener("change", () => {
-      if (this.selected) {
-        if (this.motion.matches) this.draw(1);
-        this.refresh();
-        return;
-      }
-      this.live = !this.motion.matches;
-      this.showLatest();
+      if (!this.group) return;
+      if (this.motion.matches) this.draw(1);
+      else if (this.live) this.draw(0);
+      this.syncPlayback();
+      this.refresh();
     });
     document.addEventListener("visibilitychange", () => this.syncPlayback());
     new IntersectionObserver(([entry]) => {
@@ -51,7 +49,7 @@ class EpisodeGrid {
     this.batchSize = Number(document.getElementById("monitor-batch").value);
     this.interval = Number(document.getElementById("monitor-interval").value);
     this.limit = Number(document.getElementById("monitor-limit").value);
-    this.live = !this.motion.matches;
+    this.live = true;
     this.complete = false;
     this.group = null;
     this.latest = null;
@@ -108,7 +106,7 @@ class EpisodeGrid {
     this.startedAt = now;
     if (this.pausedAt !== null) this.pausedAt = now;
 
-    if (this.live || !this.group || (this.motion.matches && !this.selected)) {
+    if (this.live || !this.group) {
       this.showLatest();
     } else {
       this.refresh();
@@ -158,7 +156,7 @@ class EpisodeGrid {
       tile.row.hidden = true;
     }
     this.updateSelection();
-    this.draw(this.live ? 0 : 1);
+    this.draw(this.live && !this.motion.matches ? 0 : 1);
     this.syncPlayback();
     this.refresh();
   }
@@ -255,14 +253,14 @@ class EpisodeGrid {
   }
 
   isWatching() {
-    return this.group && this.showMaps && this.live && (!this.complete || this.position < 1);
+    return this.group && this.showMaps && this.live && !this.motion.matches && (!this.complete || this.position < 1);
   }
 
   toggle() {
     if (this.isWatching()) {
       this.live = false;
     } else {
-      this.live = !this.motion.matches;
+      this.live = true;
       if (this.group !== this.latest || (this.complete && this.position === 1)) {
         this.showLatest();
         return;

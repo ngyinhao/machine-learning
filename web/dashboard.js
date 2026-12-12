@@ -1115,7 +1115,11 @@ function inspectGridTrace({ episode, frames }, fromMap) {
   refreshCurveSelection();
   const fromSheet = analysisSheet.open;
   if (fromSheet) closeAnalysis();
-  if (fromMap || fromSheet) byId("floor-heading").focus();
+  if (fromMap || fromSheet) {
+    const heading = byId("floor-heading");
+    heading.focus({ preventScroll: true });
+    heading.scrollIntoView({ block: mobileLayout.matches ? "start" : "nearest" });
+  }
 }
 
 function openRouteMaps(focusTarget) {
