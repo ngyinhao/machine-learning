@@ -1,14 +1,19 @@
 "use strict";
 
 class EpisodeGrid {
-  constructor({ paint, inspect, dismiss, describe, setLabel, motion }) {
+  constructor({ paint, inspect, describe, setLabel, motion }) {
     this.paint = paint;
     this.inspect = inspect;
-    this.dismiss = dismiss;
     this.describe = describe;
     this.setLabel = setLabel;
     this.motion = motion;
-    this.heading = document.getElementById("monitor-heading");
+    this.heading = document.getElementById("route-map-title");
+    this.mapHeading = document.getElementById("route-map-heading");
+    this.mapRange = document.getElementById("route-map-range");
+    this.mapStatus = document.getElementById("route-map-status");
+    this.mapGroup = document.getElementById("route-map-group");
+    this.traceHeading = document.getElementById("trace-heading");
+    this.panel = this.mapGroup.closest(".floor-panel");
     this.range = document.getElementById("monitor-range");
     this.status = document.getElementById("monitor-status");
     this.setupLink = document.getElementById("monitor-setup-link");
@@ -24,26 +29,18 @@ class EpisodeGrid {
     this.visible = false;
     this.showMaps = false;
     this.control.addEventListener("click", () => this.toggle());
-    this.view.addEventListener("click", () => {
-      this.showMaps = !this.showMaps;
-      this.refresh();
-      this.draw(this.position);
-      this.syncPlayback();
-    });
     this.motion.addEventListener("change", () => {
-      if (this.selected) {
-        if (this.motion.matches) this.draw(1);
-        this.refresh();
-        return;
-      }
-      this.live = !this.motion.matches;
-      this.showLatest();
+      if (!this.group) return;
+      if (this.motion.matches) this.draw(1);
+      else if (this.live) this.draw(0);
+      this.syncPlayback();
+      this.refresh();
     });
     document.addEventListener("visibilitychange", () => this.syncPlayback());
     new IntersectionObserver(([entry]) => {
       this.visible = entry.isIntersecting;
       this.syncPlayback();
-    }).observe(this.cards.closest(".episode-monitor"));
+    }).observe(this.cards);
   }
 
   reset(total) {
@@ -52,7 +49,7 @@ class EpisodeGrid {
     this.batchSize = Number(document.getElementById("monitor-batch").value);
     this.interval = Number(document.getElementById("monitor-interval").value);
     this.limit = Number(document.getElementById("monitor-limit").value);
-    this.live = !this.motion.matches;
+    this.live = true;
     this.complete = false;
     this.group = null;
     this.latest = null;
@@ -96,11 +93,9 @@ class EpisodeGrid {
       return;
     }
 
-    const count = Math.min(this.limit, this.samples.length);
-    const samples = Array.from({ length: count }, (_, index) =>
-      this.samples[Math.ceil((index + 1) * this.samples.length / count) - 1]);
+    const samples = [...(this.latest?.samples ?? []), ...this.samples].slice(-this.limit);
     this.latest = {
-      start: this.batchStart + 1,
+      start: Math.min(this.batchStart + 1, samples[0].episode.episode),
       end,
       samples,
       ticks: Math.max(...samples.map(({ frames }) => frames.length - 1)),
@@ -111,7 +106,7 @@ class EpisodeGrid {
     this.startedAt = now;
     if (this.pausedAt !== null) this.pausedAt = now;
 
-    if (this.live || !this.group || (this.motion.matches && !this.selected)) {
+    if (this.live || !this.group) {
       this.showLatest();
     } else {
       this.refresh();
@@ -122,8 +117,13 @@ class EpisodeGrid {
     this.stop();
     if (!this.latest) return;
     this.group = this.latest;
-    this.range.textContent = `Viewing episodes ${this.group.start.toLocaleString()}–${this.group.end.toLocaleString()}`;
-    this.cards.style.setProperty("--map-count", this.group.samples.length);
+    const { samples, start, end } = this.group;
+    this.range.textContent = `Viewing episodes ${start.toLocaleString()}–${end.toLocaleString()}`;
+    const firstSample = samples[0].episode.episode.toLocaleString();
+    const lastSample = samples.at(-1).episode.episode.toLocaleString();
+    this.mapRange.textContent = samples.length === 1 ? `1 sampled episode · ${lastSample}`
+      : `${samples.length} sampled episodes · ${firstSample}–${lastSample}`;
+    this.cards.style.setProperty("--map-count", samples.length);
     this.group.samples.forEach((sample, index) => {
       const tile = this.tiles[index] ?? this.addTile();
       const label = this.describe(sample.episode);
@@ -145,10 +145,10 @@ class EpisodeGrid {
         }
       }
       const { steps, return: reward } = label.metrics;
-      const name = [`Inspect ${label.title}`, label.outcome, `Return ${reward}`, `Steps ${steps}`, label.context]
+      const description = [label.title, label.outcome, `Return ${reward}`, `Steps ${steps}`, label.context]
         .filter(Boolean).join(", ");
-      tile.rowButton.setAttribute("aria-label", name);
-      tile.button.setAttribute("aria-label", name);
+      tile.rowButton.setAttribute("aria-label", `Inspect ${description}`);
+      tile.button.setAttribute("aria-label", `Replay ${description}`);
     });
     for (const tile of this.tiles.slice(this.group.samples.length)) {
       tile.sample = null;
@@ -156,7 +156,7 @@ class EpisodeGrid {
       tile.row.hidden = true;
     }
     this.updateSelection();
-    this.draw(this.live ? 0 : 1);
+    this.draw(this.live && !this.motion.matches ? 0 : 1);
     this.syncPlayback();
     this.refresh();
   }
@@ -170,16 +170,16 @@ class EpisodeGrid {
     this.tiles.push(tile);
     this.cards.append(button);
     this.rows.append(row);
-    const inspect = () => {
+    const inspect = (fromMap) => {
       this.selected = tile.sample;
       this.live = false;
       this.updateSelection();
       this.syncPlayback();
       this.refresh();
-      this.inspect(tile.sample);
+      this.inspect(tile.sample, fromMap);
     };
-    button.addEventListener("click", inspect);
-    row.addEventListener("click", inspect);
+    button.addEventListener("click", () => inspect(true));
+    row.addEventListener("click", () => inspect(false));
     return tile;
   }
 
@@ -200,7 +200,15 @@ class EpisodeGrid {
 
   selectionButton() {
     const tile = this.tiles.find((item) => this.selected && item.sample === this.selected);
-    return tile ? (this.showMaps ? tile.button : tile.rowButton) : this.heading;
+    return tile?.button ?? this.heading;
+  }
+
+  setMapView(showMaps) {
+    if (this.showMaps === showMaps) return;
+    this.showMaps = showMaps;
+    this.refresh();
+    this.draw(this.position);
+    this.syncPlayback();
   }
 
   draw(position) {
@@ -245,21 +253,14 @@ class EpisodeGrid {
   }
 
   isWatching() {
-    return this.group && this.showMaps && this.live && (!this.complete || this.position < 1);
+    return this.group && this.showMaps && this.live && !this.motion.matches && (!this.complete || this.position < 1);
   }
 
   toggle() {
-    if (!this.showMaps) {
-      if (this.selected) this.dismiss();
-      this.live = !this.motion.matches;
-      this.showLatest();
-      return;
-    }
     if (this.isWatching()) {
       this.live = false;
     } else {
-      if (this.selected) this.dismiss();
-      this.live = !this.motion.matches;
+      this.live = true;
       if (this.group !== this.latest || (this.complete && this.position === 1)) {
         this.showLatest();
         return;
@@ -271,14 +272,16 @@ class EpisodeGrid {
 
   refresh() {
     const hasGroup = Boolean(this.group);
+    const showingMaps = hasGroup && this.showMaps;
     const latestAvailable = hasGroup && this.group !== this.latest;
     this.view.hidden = !hasGroup;
-    this.setLabel(this.view, this.showMaps ? "Episode table" : "Route maps", "grid");
-    this.table.hidden = !hasGroup || this.showMaps;
-    this.cards.hidden = !hasGroup || !this.showMaps;
-    const offerFollow = latestAvailable || (!this.complete && !this.live && !this.motion.matches);
-    this.control.hidden = !hasGroup || (!this.showMaps && !offerFollow);
-    this.progress.hidden = !hasGroup || !this.showMaps;
+    const viewLabel = showingMaps ? "Latest episode" : this.selected ? "Back to route maps" : "Route maps";
+    this.setLabel(this.view, viewLabel, showingMaps ? "latest" : "grid");
+    this.mapGroup.hidden = !showingMaps;
+    this.mapHeading.hidden = !showingMaps;
+    this.traceHeading.hidden = showingMaps;
+    this.panel.setAttribute("aria-labelledby", showingMaps ? "route-map-title" : "floor-heading");
+    this.table.hidden = !hasGroup;
     this.setupLink.hidden = hasGroup || this.pausedAt === null;
     if (!hasGroup) {
       const firstGroup = Math.min(this.total, this.batchSize).toLocaleString();
@@ -293,7 +296,6 @@ class EpisodeGrid {
     if (this.motion.matches) action = latestAvailable ? "Show latest group" : "Autoplay off";
     else if (!watching && !this.complete) action = "Follow training";
     else if (!watching) action = latestAvailable ? "Show latest group" : "Replay group";
-    if (!this.showMaps) action = this.complete || this.motion.matches ? "Show latest group" : "Follow training";
     const icon = action === "Autoplay off" || watching ? "pause"
       : action === "Replay group" ? "replay" : action === "Show latest group" ? "latest" : "play";
     this.setLabel(this.control, action, icon);
@@ -304,7 +306,7 @@ class EpisodeGrid {
     else if (!this.live) playback = "Grid paused";
     else if (this.complete) playback = this.position < 1 ? "Playing final group" : "Playback complete";
     else if (this.pausedAt !== null) playback = "Training paused";
-    this.status.textContent = this.showMaps ? `${training} · ${playback}`
-      : `${training}${this.pausedAt !== null ? " · Training paused" : ""}`;
+    this.status.textContent = `${training}${this.pausedAt !== null ? " · Training paused" : ""}`;
+    this.mapStatus.textContent = `${training} · ${playback}`;
   }
 }

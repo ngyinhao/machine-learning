@@ -250,7 +250,7 @@
                 <option value="10" selected>10 episodes</option><option value="20">20 episodes</option><option value="50">50 episodes</option><option value="100">100 episodes</option>
               </select></label>
               <label>Maximum episodes shown<select id="monitor-limit">
-                <option value="1">1</option><option value="4">4</option><option value="6">6</option><option value="10" selected>10</option>
+                <option value="1">1</option><option value="4">4</option><option value="6">6</option><option value="9" selected>9</option><option value="10">10</option>
               </select></label>
             </fieldset>
             <p id="monitor-settings-note" class="hint">Sampling settings apply to the next run.</p>
@@ -279,7 +279,23 @@
   <main class="shell workspace">
       <section class="panel floor-panel" aria-labelledby="floor-heading">
         <div class="panel-heading">
-          <div><h2 id="floor-heading" tabindex="-1" aria-describedby="trace-title">Warehouse map</h2><p id="trace-title" role="status">Loading the warehouse</p></div>
+          <div id="trace-heading">
+            <h2 id="floor-heading" tabindex="-1" aria-describedby="trace-title">Warehouse map</h2>
+            <p id="trace-title" role="status">Loading the warehouse</p>
+          </div>
+          <div id="route-map-heading" hidden>
+            <h2 id="route-map-title" tabindex="-1" aria-describedby="route-map-range">Route maps</h2>
+            <p id="route-map-range"></p>
+          </div>
+          <button id="monitor-view" type="button" hidden><i data-icon="grid"></i><span data-label>Route maps</span></button>
+        </div>
+        <div id="route-map-group" hidden>
+          <div id="monitor-cards" class="monitor-cards"></div>
+          <div class="monitor-footer route-map-footer">
+            <span id="route-map-status"></span>
+            <button id="monitor-play" type="button" disabled><i data-icon="pause"></i><span data-label>Pause grid</span></button>
+            <progress id="monitor-progress" max="1" value="0" aria-label="Grid playback progress"></progress>
+          </div>
         </div>
         <div class="floor-content">
           <div class="floor">
@@ -487,8 +503,7 @@
         <div id="episodes-region">
           <section class="episode-monitor" aria-labelledby="monitor-heading">
             <div class="panel-heading monitor-heading">
-              <div><h2 id="monitor-heading" tabindex="-1">Episode grid</h2><p id="monitor-range">Sampled training episodes</p></div>
-              <button id="monitor-view" type="button" hidden><i data-icon="grid"></i><span data-label>Route maps</span></button>
+              <div><h2 id="monitor-heading" tabindex="-1">Episode table</h2><p id="monitor-range">Sampled training episodes</p></div>
             </div>
             <div class="monitor-table" id="monitor-table" hidden>
               <table aria-label="Sampled training episodes">
@@ -496,12 +511,9 @@
                 <tbody id="monitor-rows"></tbody>
               </table>
             </div>
-            <div id="monitor-cards" class="monitor-cards" hidden></div>
             <div class="monitor-footer">
               <span id="monitor-status">No episodes recorded yet.</span>
               <button id="monitor-setup-link" type="button" class="monitor-link">Configure training</button>
-              <button id="monitor-play" type="button" hidden disabled><i data-icon="pause"></i><span data-label>Pause grid</span></button>
-              <progress id="monitor-progress" max="1" value="0" aria-label="Grid playback progress" hidden></progress>
             </div>
           </section>
       <details class="episode-panel" id="latest-episode">
