@@ -378,6 +378,7 @@ def check_public_runs(browser, page, url, saved_name, saved_url, phase_order):
     published_archive = owner.get(public_url, headers=anonymous).json()["archive"]
     assert "notes" not in published_archive and "policy" not in published_archive and "run_id" not in published_archive
     assert published_archive["study_panel"] == "shift-development"
+    assert "policy" not in owner.get(f"{public_url}?sandbox=1", headers=anonymous).json()["archive"]
     assert owner.delete(public_url, headers=anonymous).status == 405
     assert owner.post(publication_url, data={"published": True}).json()["public_id"] == public_id
 
@@ -438,6 +439,35 @@ def check_public_runs(browser, page, url, saved_name, saved_url, phase_order):
         visitor_page.locator("#detail-factory").click()
         expect(visitor_page.locator("#runContext")).to_have_text(f"{saved_name} · Recorded replay")
         expect(visitor_page.locator("#results-link")).to_have_attribute("href", f"/runs.html{public_search}")
+
+        sandbox_url = f"{factory_url}&sandbox=1"
+        public_option = picker.locator(f'option[value="public={public_id}"]')
+        visitor_page.goto(sandbox_url)
+        expect(picker.locator("option")).to_have_count(1)
+        assert owner.post(publication_url, headers=other, data={"sandbox_enabled": True}).status == 404
+        page.once("dialog", lambda dialog: dialog.accept())
+        page.get_by_role("button", name="Allow Live Sandbox").click()
+        expect(page.get_by_role("button", name="Disable Live Sandbox")).to_be_visible()
+        public_sandbox_archive = owner.get(f"{public_url}?sandbox=1", headers=anonymous).json()["archive"]
+        assert public_sandbox_archive["policy"] == other_archive["policy"]
+        assert "notes" not in public_sandbox_archive and "run_id" not in public_sandbox_archive
+        assert "policy" not in owner.get(public_url, headers=anonymous).json()["archive"]
+        visitor_page.goto(sandbox_url)
+        expect(picker).to_be_visible()
+        expect(public_option).to_have_text(saved_name)
+        picker.select_option(f"public={public_id}")
+        expect(visitor_page.locator("#runContext")).to_have_text(f"{saved_name} · Live Sandbox")
+        visitor_page.get_by_role("button", name="Add Carton").click(timeout=60000)
+        expect(visitor_page.locator("#sandbox-status")).to_contain_text("1 parcel ready")
+        visitor_page.locator("#play").click()
+        expect(visitor_page.locator("#sandbox-policy-backlog")).to_have_text("1")
+        expect(visitor_page.locator("#sandbox-ref-backlog")).to_have_text("1")
+
+        page.get_by_role("button", name="Disable Live Sandbox").click()
+        expect(page.get_by_role("button", name="Allow Live Sandbox")).to_be_visible()
+        assert "policy" not in owner.get(f"{public_url}?sandbox=1", headers=anonymous).json()["archive"]
+        visitor_page.goto(sandbox_url)
+        expect(picker.locator("option")).to_have_count(1)
     finally:
         visitor.close()
 

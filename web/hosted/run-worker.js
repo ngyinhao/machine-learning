@@ -107,7 +107,7 @@ async function listRuns(env, owner) {
 
 async function getRun(env, owner, id) {
   const record = await env.RUNS_DB.prepare(
-    `SELECT ${metadataColumns}, public_id, archive_key FROM saved_runs
+    `SELECT ${metadataColumns}, public_id, sandbox_enabled, archive_key FROM saved_runs
      WHERE owner_id = ? AND id = ? AND ${supportedAlgorithm}`,
   ).bind(owner, id).first();
   if (!record) return errorResponse("Saved run not found.", 404);
@@ -117,9 +117,15 @@ async function getRun(env, owner, id) {
   return json({ ...metadata, archive: await archive.json() });
 }
 
-const publicColumns = "public_id AS id, name, environment, algorithm, episodes, saved_at";
+const publicColumns = "public_id AS id, name, environment, algorithm, episodes, saved_at, sandbox_enabled";
 
-async function publicRuns(env, id) {
+function hasSandboxPolicy(archive) {
+  return archive.config?.environment === "continuous_fulfillment"
+    && [1, 2].includes(archive.policy?.version)
+    && typeof archive.policy.weights_gzip === "string" && archive.policy.weights_gzip.length > 0;
+}
+
+async function publicRuns(env, id, includePolicy) {
   if (!id) {
     const result = await env.RUNS_DB.prepare(
       `SELECT ${publicColumns} FROM saved_runs
@@ -134,8 +140,33 @@ async function publicRuns(env, id) {
   const { archive_key: key, ...metadata } = record;
   const archive = await env.RUN_ARCHIVES.get(key);
   if (!archive) return errorResponse("The published run archive is unavailable.", 503);
-  const { schema_version, kind, provenance, config, study_panel, summary, history, replay, factory } = await archive.json();
-  return json({ ...metadata, archive: { schema_version, kind, provenance, config, study_panel, summary, history, replay, factory } });
+  const saved = await archive.json();
+  const { schema_version, kind, provenance, config, study_panel, summary, history, replay, factory, policy } = saved;
+  const view = { schema_version, kind, provenance, config, study_panel, summary, history, replay, factory };
+  if (includePolicy && record.sandbox_enabled && hasSandboxPolicy(saved)) {
+    view.policy = { version: policy.version, weights_gzip: policy.weights_gzip };
+  }
+  return json({ ...metadata, archive: view });
+}
+
+async function updateSandboxAccess(env, owner, id, enabled) {
+  const record = await env.RUNS_DB.prepare(
+    `SELECT public_id, archive_key FROM saved_runs
+     WHERE owner_id = ? AND id = ? AND public_id IS NOT NULL AND ${supportedAlgorithm}`,
+  ).bind(owner, id).first();
+  if (!record) return errorResponse("Published run not found.", 404);
+  if (enabled) {
+    const archive = await env.RUN_ARCHIVES.get(record.archive_key);
+    if (!archive) return errorResponse("The saved run archive is unavailable.", 503);
+    if (!hasSandboxPolicy(await archive.json())) {
+      return errorResponse("Only a saved V7 policy can be shared in Live Sandbox.", 422);
+    }
+  }
+  const updated = await env.RUNS_DB.prepare(
+    `UPDATE saved_runs SET sandbox_enabled = ?
+     WHERE owner_id = ? AND id = ? AND public_id = ? RETURNING sandbox_enabled`,
+  ).bind(Number(enabled), owner, id, record.public_id).first();
+  return updated ? json(updated) : errorResponse("Published run not found.", 404);
 }
 
 async function updatePublication(request, env, owner, id) {
@@ -150,11 +181,16 @@ async function updatePublication(request, env, owner, id) {
     return json({ published: result.meta.changes });
   }
   const body = await request.json().catch(() => null);
+  if (typeof body?.sandbox_enabled === "boolean" && !Object.hasOwn(body, "published")) {
+    return updateSandboxAccess(env, owner, id, body.sandbox_enabled);
+  }
   if (typeof body?.published !== "boolean") return errorResponse("Specify whether to publish the run.", 400);
+  const published = Number(body.published);
   const row = await env.RUNS_DB.prepare(
-    `UPDATE saved_runs SET public_id = CASE WHEN ? THEN COALESCE(public_id, lower(hex(randomblob(16)))) ELSE NULL END
-     WHERE owner_id = ? AND id = ? AND ${supportedAlgorithm} RETURNING public_id`,
-  ).bind(Number(body.published), owner, id).first();
+    `UPDATE saved_runs SET public_id = CASE WHEN ? THEN COALESCE(public_id, lower(hex(randomblob(16)))) ELSE NULL END,
+     sandbox_enabled = CASE WHEN ? THEN sandbox_enabled ELSE 0 END
+     WHERE owner_id = ? AND id = ? AND ${supportedAlgorithm} RETURNING public_id, sandbox_enabled`,
+  ).bind(published, published, owner, id).first();
   return row ? json(row) : errorResponse("Saved run not found.", 404);
 }
 
@@ -171,13 +207,13 @@ async function deleteRun(env, owner, id) {
 
 export default {
   async fetch(request, env) {
-    const { pathname } = new URL(request.url);
+    const { pathname, searchParams } = new URL(request.url);
     if (pathname === "/api/public-runs" || pathname.startsWith("/api/public-runs/")) {
       if (request.method !== "GET") return errorResponse("Method not allowed.", 405);
       const id = pathname === "/api/public-runs" ? null : pathname.slice("/api/public-runs/".length);
       if (id !== null && !runIdPattern.test(id)) return errorResponse("Published run not found.", 404);
       try {
-        return await publicRuns(env, id);
+        return await publicRuns(env, id, searchParams.get("sandbox") === "1");
       } catch (error) {
         console.error("Public run API failed", error);
         return errorResponse("Published runs are temporarily unavailable.", 500);
