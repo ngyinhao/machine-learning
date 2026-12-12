@@ -4,13 +4,25 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="description" content="Watch the warehouse floor, evaluate a saved policy, or explore a reference route.">
-  <title>Factory Studio | Warehouse RL Lab</title>
+  <title>Factory Display · Warehouse RL Lab</title>
+  <link rel="stylesheet" href="/site.css">
   <link rel="stylesheet" href="/factory/factory.css">
   <link rel="stylesheet" href="/factory/factory-floor.css">
   <script src="/factory/factory-data.js" defer></script>
   <script type="module" src="/factory/factory.js"></script>
 </head>
 <body class="floor-mode">
+  <header class="site-header">
+    <div class="shell site-topbar">
+      <a class="site-brand" href="/"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>Warehouse RL Lab</a>
+      <nav class="workspace-nav" aria-label="Site navigation">
+        <a href="/" aria-current="page">Factory Display</a>
+        <a href="/factory/" id="display-link">Phase Guide</a>
+        <a href="/train/">Train</a>
+        <a href="/runs.html" id="results-link">Saved Runs</a>
+      </nav>
+    </div>
+  </header>
   <main class="stage full-stage" id="stage" aria-label="Interactive warehouse simulation">
     <canvas id="scene" tabindex="0" role="img" aria-label="3D warehouse. Drag or use arrow keys to orbit, Shift and drag or Shift and arrows to pan, scroll or pinch to zoom, or press Home to fit the whole warehouse."></canvas>
     <canvas id="sceneLabels" aria-hidden="true"></canvas>
@@ -24,7 +36,7 @@
         <label class="run-field" for="phase">Phase
           <select id="phase"><option value="7">V7 · Continuous fulfillment</option></select>
         </label>
-        <label class="run-field" for="replay-run">Saved run
+        <label class="run-field" for="replay-run">Replay
           <select id="replay-run"><option value="">Reference demo</option></select>
         </label>
         <p class="run-meta" id="replay-library-status" role="status" hidden></p>
@@ -56,12 +68,7 @@
           <summary>About this run</summary>
           <p id="replayDescription"></p>
         </details>
-        <nav class="floor-links" aria-label="Related views">
-          <a href="/?sandbox=1" id="sandbox-link" hidden>Live Sandbox</a>
-          <a href="/factory/" id="display-link">Phase guide</a>
-          <a href="/train/">Train</a>
-          <a href="/runs.html" id="results-link">View results</a>
-        </nav>
+        <a class="site-link" href="/?sandbox=1" id="sandbox-link" hidden>Live Sandbox</a>
       </div>
     </details>
 

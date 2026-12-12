@@ -3,21 +3,32 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="description" content="Play saved training runs and recorded warehouse demos in an interactive 3D factory.">
-<title>Factory Display · Warehouse RL Lab</title>
+<title>Phase Guide · Warehouse RL Lab</title>
+<link rel="stylesheet" href="/site.css">
 <link rel="stylesheet" href="/factory/factory.css"><script src="/factory/factory-data.js" defer></script><script type="module" src="/factory/factory.js"></script>
 </head>
 <body>
-<header class="top"><a href="/" class="brand"><span class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>Warehouse RL Lab</a><nav class="lab" aria-label="Site navigation"><a href="/" aria-current="page">Factory Display</a><a href="/train/">Train</a><a href="/runs.html">Saved Runs</a></nav></header>
+<header class="site-header">
+  <div class="shell site-topbar">
+    <a class="site-brand" href="/"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>Warehouse RL Lab</a>
+    <nav class="workspace-nav" aria-label="Site navigation">
+      <a href="/">Factory Display</a>
+      <a href="/factory/" aria-current="page">Phase Guide</a>
+      <a href="/train/">Train</a>
+      <a href="/runs.html">Saved Runs</a>
+    </nav>
+  </div>
+</header>
 <main>
-<section class="intro"><div><h1>Factory Display<span>.</span></h1><p class="lede" id="factory-lede">Watch warehouse robots take orders from shelf to shipping.</p></div><div class="intro-note"><strong id="factory-source">Reference demos</strong><small id="factory-source-note">Recorded planner and dispatcher routes</small></div></section>
+<section class="intro"><div><h1>Phase Guide</h1><p class="lede" id="factory-lede">Explore the warehouse phases through recorded 3D replays.</p></div><div class="intro-note"><strong id="factory-source">Reference demos</strong><small id="factory-source-note">Recorded planner and dispatcher routes</small></div></section>
 <div class="replay-library">
   <label for="replay-run">Replay</label>
   <select id="replay-run"><option value="">Reference demos</option></select>
-  <a class="floor-link" id="fullscreen-link" href="/factory/floor.html?source=reference">
+  <a class="floor-link site-link primary" id="fullscreen-link" href="/factory/floor.html?source=reference">
     <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
       <path d="M9 4H4v5m11-5h5v5m0 6v5h-5m-6 0H4v-5"/>
     </svg>
-    Fullscreen studio
+    Open in Factory Display
   </a>
   <p id="replay-library-status" role="status" hidden></p>
 </div>
