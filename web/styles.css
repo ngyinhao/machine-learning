@@ -50,11 +50,6 @@ dd, .playback-count { font-variant-numeric: tabular-nums; }
 .stats dd { margin-top: 4px; font-size: 1.34rem; font-weight: 690; line-height: 1.25; letter-spacing: -.02em; }
 small { color: var(--muted); font-size: .73rem; font-weight: 500; white-space: nowrap; }
 .floor-panel, .episode-monitor, #learning-region { container-type: inline-size; }
-.analysis-pane { display: flex; flex-direction: column; max-height: max(25rem, calc(100dvh - 82px)); overflow: auto; scrollbar-gutter: stable; }
-#learning-region, .episode-panel { flex: none; }
-#episodes-region, .episode-monitor { display: flex; flex-direction: column; min-height: 0; }
-.episode-monitor { flex: 1 1 auto; }
-.analysis-pane:has(.episode-panel[open]) #episodes-region { flex-shrink: 0; }
 .curve-panel {
   --chart-dot: #536d60;
   --chart-zero: #737b72;
@@ -315,19 +310,19 @@ input:is([type="number"], [type="text"]), select { width: 100%; min-width: 0; mi
 #progress::-webkit-progress-bar { border-radius: 3px; background: var(--line); }
 #progress::-webkit-progress-value { border-radius: 3px; background: var(--orange); }
 #progress::-moz-progress-bar { border-radius: 3px; background: var(--orange); }
-.monitor-heading { align-items: start; flex: none; }
+.monitor-heading { align-items: center; flex-wrap: wrap; }
 #monitor-view { flex: none; white-space: nowrap; }
-.monitor-table { overflow: auto; min-height: 0; }
-.analysis-pane .monitor-table { max-height: 43dvh; }
-.monitor-table { scroll-padding-block-start: 2.3rem; }
+.monitor-table { overflow: auto; max-height: clamp(14rem, 43dvh, 28rem); scroll-padding-block-start: 2.3rem; scrollbar-gutter: stable; }
+.monitor-table:focus-visible { outline: 2px solid var(--orange); outline-offset: -2px; }
 .monitor-table table { border-spacing: 0; width: 100%; font-size: .86rem; text-align: left; }
 .monitor-table :is(th, td) { padding: 6px 12px; border-bottom: 1px solid var(--line); }
 .monitor-table thead { position: sticky; top: 0; z-index: 1; background: var(--paper); }
 .monitor-table :is(th, td):nth-child(n+3) { text-align: right; font-variant-numeric: tabular-nums; }
-.monitor-table tbody tr { cursor: pointer; }
+.monitor-table tbody th { height: 41px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.monitor-table tbody tr:has(button) { cursor: pointer; }
 .monitor-table tbody tr:hover { background: var(--paper); }
 .monitor-table tr:has([aria-pressed="true"]) { background: var(--green-soft); }
-.monitor-row-button { min-height: 28px; padding: 2px 4px; border-color: transparent; background: transparent; white-space: nowrap; }
+.monitor-row-button { min-height: 28px; padding: 0; border: none; background: transparent; color: var(--green); text-decoration: underline; text-underline-offset: 3px; }
 .monitor-table .monitor-outcome[data-tone="success"] { color: var(--green); }
 .monitor-table .monitor-outcome[data-tone="failure"] { color: #952d22; }
 .monitor-table .monitor-context { color: var(--muted); }
@@ -369,7 +364,6 @@ input:is([type="number"], [type="text"]), select { width: 100%; min-width: 0; mi
   .stats div:nth-child(3) { border-left: 0; }
   .stats div:nth-child(n+3) { border-top: 1px solid var(--line); }
   .monitor-table :is(th, td) { padding-inline: 7px; }
-  .monitor-table :is(th, td):last-child { display: none; }
 }
 
 @container (max-width: 500px) {
@@ -392,7 +386,7 @@ input:is([type="number"], [type="text"]), select { width: 100%; min-width: 0; mi
   }
   #analysis-sheet #outcomes-heading { display: none; }
   #analysis-sheet:has(#episodes-region) { height: min(64dvh, 32rem); scrollbar-gutter: stable; }
-  #analysis-sheet .monitor-table { max-height: 55dvh; }
+  #analysis-sheet .monitor-table { max-height: clamp(10rem, calc(64dvh - 12rem), 20rem); }
   #map { width: min(100%, clamp(170px, calc(100dvh - 320px), 500px)); }
   .floor:has(.preview-settings:not([hidden]) label:not([hidden])) #map {
     width: min(100%, clamp(170px, calc(100dvh - 355px), 500px));
@@ -408,6 +402,7 @@ input:is([type="number"], [type="text"]), select { width: 100%; min-width: 0; mi
 }
 
 @media (pointer: coarse) {
+  .monitor-table tbody th { height: 57px; }
   .run-actions button, .playback button, .grid-trace-actions button, .scrubber input, .monitor-row-button, #monitor-view, #monitor-play { min-height: 44px; }
 }
 

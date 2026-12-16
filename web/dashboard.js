@@ -1115,11 +1115,9 @@ function inspectGridTrace({ episode, frames }, fromMap) {
   refreshCurveSelection();
   const fromSheet = analysisSheet.open;
   if (fromSheet) closeAnalysis();
-  if (fromMap || fromSheet) {
-    const heading = byId("floor-heading");
-    heading.focus({ preventScroll: true });
-    heading.scrollIntoView({ block: mobileLayout.matches ? "start" : "nearest" });
-  }
+  const heading = byId("floor-heading");
+  if (fromMap || fromSheet) heading.focus({ preventScroll: true });
+  heading.scrollIntoView({ block: mobileLayout.matches ? "start" : "nearest" });
 }
 
 function openRouteMaps(focusTarget) {
@@ -1258,6 +1256,7 @@ async function advance() {
       history.push(episode);
       averages.push(summarizeTrainingWindow(history).meanReturn);
     }
+    episodeGrid.appendResults(result.episodes);
     if (result.frames) {
       const latest = history.at(-1);
       latestTrace = { frames: result.frames, label: trainingTraceLabel(latest), result: latest };
