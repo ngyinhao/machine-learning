@@ -23,6 +23,18 @@ class EpisodeGrid {
     this.table = document.getElementById("monitor-table");
     this.rows = document.getElementById("monitor-rows");
     this.rowTemplate = document.getElementById("monitor-row");
+    this.jump = document.getElementById("monitor-latest");
+    this.jump.addEventListener("click", () => {
+      this.table.focus({ preventScroll: true });
+      this.followHistory = true;
+      this.scrollHistory();
+    });
+    this.table.addEventListener("scroll", () => {
+      if (!this.table.clientHeight) return;
+      this.followHistory = this.table.scrollHeight - this.table.scrollTop - this.table.clientHeight <= 2;
+      this.jump.hidden = this.followHistory;
+    });
+    new ResizeObserver(() => this.scrollHistory()).observe(this.table);
     this.cards = document.getElementById("monitor-cards");
     this.template = document.getElementById("monitor-card");
     this.tiles = [];
@@ -61,8 +73,48 @@ class EpisodeGrid {
     this.startedAt = performance.now();
     this.pausedAt = null;
     this.progress.value = 0;
-    this.range.textContent = `First group at episode ${Math.min(total, this.batchSize).toLocaleString()}`;
+    this.rows.replaceChildren();
+    this.table.hidden = true;
+    this.jump.hidden = true;
+    this.followHistory = true;
+    this.range.textContent = "All training episodes";
     this.refresh();
+  }
+
+  scrollHistory() {
+    if (this.followHistory && this.table.clientHeight) {
+      this.table.scrollTop = this.table.scrollHeight;
+      this.jump.hidden = true;
+    }
+  }
+
+  fillResult(item, label) {
+    const outcome = item.querySelector(".monitor-outcome");
+    this.setLabel(outcome, label.outcome, label.icon);
+    outcome.dataset.tone = label.tone;
+    const context = item.querySelector(".monitor-context");
+    context.textContent = label.context;
+    context.hidden = !label.context;
+    for (const metric of item.querySelectorAll("[data-metric]")) {
+      metric.textContent = label.metrics[metric.dataset.metric];
+    }
+  }
+
+  appendResults(episodes) {
+    if (!episodes.length) return;
+    const batch = document.createDocumentFragment();
+    for (const episode of episodes) {
+      const row = this.rowTemplate.content.firstElementChild.cloneNode(true);
+      const label = this.describe(episode);
+      row.cells[0].textContent = label.title;
+      this.fillResult(row, label);
+      batch.append(row);
+    }
+    this.rows.append(batch);
+    this.table.hidden = false;
+    this.trained = episodes.at(-1).episode;
+    this.range.textContent = `Episodes 1–${this.trained.toLocaleString()}`;
+    this.scrollHistory();
   }
 
   setTrainingPaused(paused) {
@@ -80,7 +132,6 @@ class EpisodeGrid {
 
   record(episode, frames, complete) {
     const now = performance.now();
-    this.trained = episode.episode;
     this.complete = complete;
     const end = Math.min(this.total, this.batchStart + this.batchSize);
     const boundary = this.trained === end;
@@ -95,8 +146,6 @@ class EpisodeGrid {
 
     const samples = [...(this.latest?.samples ?? []), ...this.samples].slice(-this.limit);
     this.latest = {
-      start: Math.min(this.batchStart + 1, samples[0].episode.episode),
-      end,
       samples,
       ticks: Math.max(...samples.map(({ frames }) => frames.length - 1)),
       duration: Math.max(350, (this.pausedAt ?? now) - this.startedAt),
@@ -117,33 +166,31 @@ class EpisodeGrid {
     this.stop();
     if (!this.latest) return;
     this.group = this.latest;
-    const { samples, start, end } = this.group;
-    this.range.textContent = `Viewing episodes ${start.toLocaleString()}–${end.toLocaleString()}`;
+    const { samples } = this.group;
     const firstSample = samples[0].episode.episode.toLocaleString();
     const lastSample = samples.at(-1).episode.episode.toLocaleString();
     this.mapRange.textContent = samples.length === 1 ? `1 sampled episode · ${lastSample}`
       : `${samples.length} sampled episodes · ${firstSample}–${lastSample}`;
     this.cards.style.setProperty("--map-count", samples.length);
-    this.group.samples.forEach((sample, index) => {
+    for (const tile of this.tiles) {
+      if (tile.row) {
+        tile.row.onclick = null;
+        tile.row.cells[0].textContent = tile.rowButton.textContent;
+        tile.row = null;
+      }
+    }
+    samples.forEach((sample, index) => {
       const tile = this.tiles[index] ?? this.addTile();
       const label = this.describe(sample.episode);
       tile.sample = sample;
       tile.position = -1;
       tile.button.hidden = false;
-      tile.row.hidden = false;
       tile.button.querySelector(".monitor-episode").textContent = label.title;
+      this.fillResult(tile.button, label);
+      tile.row = this.rows.rows[sample.episode.episode - 1];
       tile.rowButton.textContent = label.title;
-      for (const item of [tile.button, tile.row]) {
-        const outcome = item.querySelector(".monitor-outcome");
-        this.setLabel(outcome, label.outcome, label.icon);
-        outcome.dataset.tone = label.tone;
-        const context = item.querySelector(".monitor-context");
-        context.textContent = label.context;
-        context.hidden = !label.context;
-        for (const metric of item.querySelectorAll("[data-metric]")) {
-          metric.textContent = label.metrics[metric.dataset.metric];
-        }
-      }
+      tile.row.cells[0].replaceChildren(tile.rowButton);
+      tile.row.onclick = () => tile.inspect(false);
       const { steps, return: reward } = label.metrics;
       const description = [label.title, label.outcome, `Return ${reward}`, `Steps ${steps}`, label.context]
         .filter(Boolean).join(", ");
@@ -153,7 +200,6 @@ class EpisodeGrid {
     for (const tile of this.tiles.slice(this.group.samples.length)) {
       tile.sample = null;
       tile.button.hidden = true;
-      tile.row.hidden = true;
     }
     this.updateSelection();
     this.draw(this.live && !this.motion.matches ? 0 : 1);
@@ -163,14 +209,14 @@ class EpisodeGrid {
 
   addTile() {
     const button = this.template.content.firstElementChild.cloneNode(true);
-    const row = this.rowTemplate.content.firstElementChild.cloneNode(true);
-    const rowButton = row.querySelector("button");
+    const rowButton = document.createElement("button");
+    rowButton.type = "button";
+    rowButton.className = "monitor-row-button";
     const canvas = button.querySelector("canvas");
-    const tile = { button, row, rowButton, context: canvas.getContext("2d") };
+    const tile = { button, rowButton, context: canvas.getContext("2d") };
     this.tiles.push(tile);
     this.cards.append(button);
-    this.rows.append(row);
-    const inspect = (fromMap) => {
+    tile.inspect = (fromMap) => {
       this.selected = tile.sample;
       this.live = false;
       this.updateSelection();
@@ -178,8 +224,7 @@ class EpisodeGrid {
       this.refresh();
       this.inspect(tile.sample, fromMap);
     };
-    button.addEventListener("click", () => inspect(true));
-    row.addEventListener("click", () => inspect(false));
+    button.addEventListener("click", () => tile.inspect(true));
     return tile;
   }
 
@@ -281,14 +326,10 @@ class EpisodeGrid {
     this.mapHeading.hidden = !showingMaps;
     this.traceHeading.hidden = showingMaps;
     this.panel.setAttribute("aria-labelledby", showingMaps ? "route-map-title" : "floor-heading");
-    this.table.hidden = !hasGroup;
-    this.setupLink.hidden = hasGroup || this.pausedAt === null;
-    if (!hasGroup) {
-      const firstGroup = Math.min(this.total, this.batchSize).toLocaleString();
-      const paused = this.pausedAt === null ? "" : " · Training paused";
-      this.status.textContent = `${this.trained.toLocaleString()} of ${firstGroup} episodes trained${paused}`;
-      return;
-    }
+    this.setupLink.hidden = this.trained > 0 || this.pausedAt === null;
+    const training = `Trained ${this.trained.toLocaleString()} of ${this.total.toLocaleString()} episodes`;
+    this.status.textContent = `${training}${this.pausedAt !== null ? " · Training paused" : ""}`;
+    if (!hasGroup) return;
 
     const watching = this.isWatching();
     this.control.disabled = this.motion.matches && !latestAvailable;
@@ -300,13 +341,11 @@ class EpisodeGrid {
       : action === "Replay group" ? "replay" : action === "Show latest group" ? "latest" : "play";
     this.setLabel(this.control, action, icon);
 
-    const training = `Trained ${this.trained.toLocaleString()} of ${this.total.toLocaleString()} episodes`;
     let playback = "Playing recorded episodes";
     if (this.motion.matches) playback = "Showing final positions";
     else if (!this.live) playback = "Grid paused";
     else if (this.complete) playback = this.position < 1 ? "Playing final group" : "Playback complete";
     else if (this.pausedAt !== null) playback = "Training paused";
-    this.status.textContent = `${training}${this.pausedAt !== null ? " · Training paused" : ""}`;
     this.mapStatus.textContent = `${training} · ${playback}`;
   }
 }

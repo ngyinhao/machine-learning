@@ -692,8 +692,8 @@ def check_grid_playback(page):
     expect(curve_status).to_have_text("Training · 0 / 115 episodes")
     expect(chart).to_be_hidden()
     expect(page.locator("#run-archive")).to_be_hidden()
-    expect(page.locator("#monitor-range")).to_have_text("First group at episode 100")
-    expect(page.locator("#monitor-status")).to_have_text("0 of 100 episodes trained")
+    expect(page.locator("#monitor-table")).to_be_hidden()
+    expect(page.locator("#monitor-status")).to_have_text("Trained 0 of 115 episodes")
     expect(page.locator("#monitor-setup-link")).to_be_hidden()
     expect(page.locator("#monitor-progress")).to_be_hidden()
     page.evaluate("window.releaseFirstBatch()")
@@ -707,7 +707,17 @@ def check_grid_playback(page):
     expect(cards.locator(".monitor-episode")).to_have_text(episodes)
     expect(page.locator("#route-map-title")).to_be_visible()
     expect(page.locator("#map")).to_be_hidden()
-    expect(page.locator("#monitor-table")).to_be_visible()
+    table = page.locator("#monitor-table")
+    expect(table).to_be_visible()
+    training_height = table.bounding_box()["height"]
+    rows = table.locator("tbody tr")
+    expect(rows).to_have_count(100)
+    expect(rows.first.locator("th")).to_have_text("Episode 1")
+    expect(rows.last.locator("th")).to_have_text("Episode 100")
+    assert table.evaluate("element => element.scrollHeight - element.clientHeight - element.scrollTop <= 2")
+    table.evaluate("element => element.scrollTop = 0")
+    jump = page.locator("#monitor-latest")
+    expect(jump).to_be_visible()
     assert len({card["y"] for card in (tile.bounding_box() for tile in cards.all())}) == 3
 
     trace = page.locator("#trace-title")
@@ -750,6 +760,8 @@ def check_grid_playback(page):
     page.evaluate("window.releaseTraining()")
     expect(page.locator("#route-map-status")).to_have_text("Trained 110 of 115 episodes · Training paused")
     expect(curve_status).to_have_text("Paused · 110 / 115 episodes")
+    expect(rows).to_have_count(110)
+    assert table.evaluate("element => element.scrollTop") == 0
     expect(chart).to_be_hidden()
     open_details(page, "#curve-panel")
     expect(chart).to_be_visible()
@@ -765,6 +777,11 @@ def check_grid_playback(page):
     training_control.click()
     expect(page.locator("#status")).to_have_text("Complete", timeout=10000)
     expect(curve_status).to_have_text("Complete · 115 / 115 episodes")
+    expect(page.locator("#run-archive")).to_be_visible()
+    completed_height = table.bounding_box()["height"]
+    assert completed_height >= 200 and abs(completed_height - training_height) <= 1, (
+        f"Episode history shrank from {training_height}px to {completed_height}px after training"
+    )
     expect(chart).to_be_visible()
     expect(chart).to_have_attribute("aria-label", re.compile(r"Returns for 115 training episodes"))
     expect(trace).to_contain_text("Training episode 20 ·")
@@ -775,12 +792,19 @@ def check_grid_playback(page):
     expect(page.locator("#route-map-status")).to_contain_text("Showing final positions")
     expect(selected).to_be_focused()
     expect(cards.locator(".monitor-episode")).to_have_text(episodes)
-    expect(page.locator("#monitor-range")).to_have_text("Viewing episodes 1–100")
+    expect(page.locator("#monitor-range")).to_have_text("Episodes 1–115")
+    expect(rows.locator("th")).to_have_text([f"Episode {number}" for number in range(1, 116)])
+    assert table.evaluate("element => element.scrollTop") == 0
+    jump.click()
+    expect(jump).to_be_hidden()
+    expect(table).to_be_focused()
+    assert table.evaluate("element => element.scrollHeight - element.clientHeight - element.scrollTop <= 2")
     expect(control).to_have_text("Show latest group")
     expect(control).to_be_enabled()
     control.click()
     expect(cards.locator(".monitor-episode")).to_have_text([*episodes[2:], "Episode 110", "Episode 115"])
-    expect(page.locator("#monitor-range")).to_have_text("Viewing episodes 40–115")
+    expect(table.locator(".monitor-row-button")).to_have_text([*episodes[2:], "Episode 110", "Episode 115"])
+    expect(rows).to_have_count(115)
     expect(progress).to_have_attribute("value", "1")
     page.emulate_media(reduced_motion="no-preference")
     expect(control).to_have_text("Pause grid")
@@ -1265,7 +1289,8 @@ def check_browser(url, channel, hosted=False):
                     page.locator("#start").click()
                     expect(page.locator("#status")).to_have_text("Complete")
                     expect(page.locator("#progress")).to_have_attribute("value", "25")
-                    expect(page.locator("#monitor-range")).to_have_text("Viewing episodes 1–25")
+                    expect(page.locator("#monitor-range")).to_have_text("Episodes 1–25")
+                    expect(page.locator("#monitor-rows tr")).to_have_count(25)
                     expect(page.locator(".monitor-row-button")).to_have_text(["Episode 10", "Episode 20", "Episode 25"])
                     expect(page.locator(".floor-panel #monitor-cards")).to_be_visible()
                     warehouse, outcome, curve, table = [
@@ -1278,7 +1303,7 @@ def check_browser(url, channel, hosted=False):
                     expect(page.locator("#trace-title")).to_contain_text("Training episode 25 ·")
                     expect(page.locator("#play")).to_have_text("Play trace")
                     page.evaluate("window.originalMap = document.querySelector('#map')")
-                    row = page.locator("#monitor-rows tr").first
+                    row = page.locator("#monitor-rows tr").nth(9)
                     expect(row.locator(".monitor-outcome")).to_have_text(re.compile(r"\S"))
                     for metric in ("return", "steps"):
                         expect(row.locator(f"[data-metric='{metric}']")).to_have_text(re.compile(r"\d"))
